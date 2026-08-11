@@ -31,23 +31,6 @@ if [ "$python_version" -lt 3 ]; then
 fi
 echo "  Python 版本检查通过: $($PYTHON_CMD --version)"
 
-# 检查 pip
-echo "[1.5/5] 检查 pip..."
-PIP_CMD=""
-if command -v pip3 &> /dev/null; then
-    PIP_CMD="pip3"
-elif command -v pip &> /dev/null; then
-    PIP_CMD="pip"
-else
-    echo "错误: 未找到 pip，请先安装 pip"
-    echo "  可使用以下命令安装:"
-    echo "    $PYTHON_CMD -m ensurepip --upgrade"
-    echo "    或: sudo apt install python3-pip  (Debian/Ubuntu)"
-    echo "    或: sudo yum install python3-pip  (CentOS/RHEL)"
-    exit 1
-fi
-echo "  使用: $PIP_CMD"
-
 # 获取脚本所在目录（支持软链接）
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -55,22 +38,33 @@ cd "$SCRIPT_DIR"
 # 创建虚拟环境
 if [ ! -d "venv" ]; then
     echo "[2/5] 创建 Python 虚拟环境..."
-    $PYTHON_CMD -m venv venv
+    if ! $PYTHON_CMD -m venv venv; then
+        echo "错误: 虚拟环境创建失败"
+        echo "  常见原因: 系统缺少 python3-venv，可尝试："
+        echo "    sudo apt install python3-venv   (Debian/Ubuntu)"
+        echo "    sudo dnf install python3-libs   (Fedora)"
+        echo "    sudo pacman -S python-virtualenv (Arch)"
+        exit 1
+    fi
     echo "  虚拟环境创建完成"
 else
     echo "[2/5] 虚拟环境已存在，跳过创建"
 fi
 
-# 激活虚拟环境
-echo "[3/5] 激活虚拟环境..."
-source venv/bin/activate
-echo "  虚拟环境已激活 ($(which python))"
+# 定位虚拟环境中的 Python（不依赖 source，避免环境变量残留）
+VENV_PYTHON="$SCRIPT_DIR/venv/bin/python"
+if [ ! -x "$VENV_PYTHON" ]; then
+    echo "错误: 虚拟环境异常（缺少 $VENV_PYTHON）"
+    echo "  请删除 venv 目录后重新运行本脚本"
+    exit 1
+fi
+echo "[3/5] 使用虚拟环境: $VENV_PYTHON"
 
 # 安装项目依赖
 echo "[4/5] 安装项目依赖..."
-$PIP_CMD install --upgrade pip -q
+"$VENV_PYTHON" -m pip install --upgrade pip -q
 if [ -f "requirements.txt" ]; then
-    $PIP_CMD install -r requirements.txt -q
+    "$VENV_PYTHON" -m pip install -r requirements.txt -q
     echo "  依赖安装完成"
 else
     echo "  警告: requirements.txt 不存在，跳过依赖安装"
@@ -113,4 +107,5 @@ echo "  按 Ctrl+C 停止服务"
 echo "========================================"
 echo ""
 
-$PYTHON_CMD -m src.app
+# exec 替换当前进程，让 Ctrl+C 直接传给 Python 服务
+exec "$VENV_PYTHON" -m src.app
