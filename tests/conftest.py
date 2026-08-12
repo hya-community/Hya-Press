@@ -57,6 +57,21 @@ def temp_config():
                     "interval_minutes": 5
                 }
             },
+            "wjx": {
+                "enabled": True,
+                "api_key": "test_wjx_api_key",
+                "base_url": "https://www.wjx.cn/openapi/default.aspx",
+                "activity": "5657754",
+                "field_ids": {
+                    "class": "q1",
+                    "name": "q2",
+                    "content": "q3"
+                },
+                "sync": {
+                    "enabled": True,
+                    "interval_minutes": 5
+                }
+            },
             "review": {
                 "enable_ai_review": False,
                 "ai_review_type": "openai",

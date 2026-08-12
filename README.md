@@ -9,11 +9,11 @@
 │                        投稿处理流程                              │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│  tduck 表单提交                                                  │
+│  表单平台提交 (tduck / 问卷星)                                    │
 │      ↓                                                          │
 │  Webhook 触发 / 定时同步                                         │
 │      ↓                                                          │
-│  解析表单数据 (questionnaire_parser.py)                          │
+│  解析表单数据 (questionnaire_parser.py / wjx_parser.py)          │
 │      ↓                                                          │
 │  敏感词过滤 (content_filter.py)                                  │
 │      ↓                                                          │
@@ -98,6 +98,20 @@ cp config.json.example config.json
             "interval_minutes": 5
         }
     },
+    "wjx": {
+        "enabled": false,
+        "api_key": "你的问卷星开放平台 ApiKey",
+        "activity": "问卷ID",
+        "field_ids": {
+            "class": "q1",
+            "name": "q2",
+            "content": "q3"
+        },
+        "sync": {
+            "enabled": true,
+            "interval_minutes": 5
+        }
+    },
     "content_filter": {
         "replace_mode": true
     }
@@ -114,6 +128,7 @@ python -m src.app
 - 健康检查: http://localhost:5000/health
 - 投稿列表: http://localhost:5000/api/posts
 - 查看字段定义: http://localhost:5000/api/tduck/fields
+- 查看问卷题目: http://localhost:5000/api/wjx/fields
 
 
 ## 配置说明
@@ -148,6 +163,22 @@ python -m src.app
 }
 ```
 
+### 问卷星定时同步
+
+```json
+{
+    "wjx": {
+        "enabled": true,               // 必须先启用问卷星平台
+        "sync": {
+            "enabled": true,           // 启用定时同步
+            "interval_minutes": 5      // 每 5 分钟同步一次
+        }
+    }
+}
+```
+
+注意：tduck 默认启用（向后兼容），问卷星默认禁用，需要显式设置 `wjx.enabled = true`。
+
 ### 敏感词过滤模式
 
 ```json
@@ -172,8 +203,10 @@ curl -X POST http://localhost:5000/api/config/reload
 
 **支持热更新的配置：**
 - `tduck.api_key` - tduck API 密钥
+- `wjx.api_key` - 问卷星开放平台 ApiKey
 - `halo.api_token` - Halo API Token
-- `tduck.field_ids.*` - 表单字段映射
+- `tduck.field_ids.*` - tduck 表单字段映射
+- `wjx.field_ids.*` - 问卷星题目映射
 - `review.*` - 审核配置
 - `content_filter.*` - 内容过滤配置
 
@@ -201,6 +234,14 @@ curl -X POST http://localhost:5000/api/config/reload
 | `/api/tduck/sync` | POST | 手动同步 tduck 历史数据 |
 | `/api/tduck/fields` | GET | 获取表单字段定义 |
 
+### 问卷星相关
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/webhook/wjx` | POST | 接收问卷星数据推送 |
+| `/api/wjx/sync` | POST | 手动同步问卷星历史答卷 |
+| `/api/wjx/fields` | GET | 获取问卷题目定义 |
+
 ### 定时任务
 
 | 接口 | 方法 | 说明 |
@@ -224,6 +265,7 @@ curl -X POST http://localhost:5000/api/config/reload
 | `/test/halo/categories` | GET | 获取 Halo 分类列表 |
 | `/test/halo/tags` | GET | 获取 Halo 标签列表 |
 | `/test/tduck` | GET | 测试 tduck API 连接 |
+| `/test/wjx` | GET | 测试问卷星开放平台 API 连接 |
 
 
 ## 投稿状态
@@ -313,6 +355,77 @@ GET http://localhost:5000/api/tduck/fields
 ```
 
 
+## 问卷星表单配置
+
+> **注意**：问卷星开放平台（OpenAPI）需要相应权限（ApiKey 通常需企业版或联系客服开通）。
+> 数据推送（Webhook）不需要 API 权限，在问卷设置中配置推送地址即可。
+
+### 1. 获取问卷 ID
+
+问卷 ID（`activity`）在问卷星编辑页或发布链接的 URL 中，例如：
+```
+https://www.wjx.cn/vm/5657754.aspx   →  activity = "5657754"
+```
+
+### 2. 获取题目编号
+
+启动服务后访问：
+```
+GET http://localhost:5000/api/wjx/fields
+```
+
+返回问卷的题目列表，问卷星推送数据的题目标识为 `q1, q2, ...`（按题目顺序编号）。
+也可以直接用测试接口确认 API 连通：
+```
+GET http://localhost:5000/test/wjx
+```
+
+### 3. 配置字段映射
+
+将题目编号填入 `config.json`：
+```json
+{
+    "wjx": {
+        "activity": "5657754",
+        "field_ids": {
+            "class": "q1",      // 班级题目
+            "name": "q2",       // 姓名题目
+            "content": "q3"     // 投稿内容题目
+        }
+    }
+}
+```
+
+### 4. 配置数据推送（Webhook，无需 API 权限）
+
+在问卷星后台 → 问卷设置 → 数据推送中，配置推送地址：
+```
+http://your-server:5000/webhook/wjx
+```
+Method: POST，Content-Type: application/json。
+
+推送数据示例：
+```json
+{
+    "activity": "5657754",
+    "joinid": "101812480275",
+    "submittime": "2026-03-14 00:14:05",
+    "q1": "高一十三班",
+    "q2": "小明",
+    "q3": "我喜欢小红"
+}
+```
+
+### 5. 手动同步历史答卷
+
+如需首次迁移或补同步历史答卷（需要 OpenAPI 权限）：
+```bash
+curl -X POST http://localhost:5000/api/wjx/sync
+```
+
+去重规则：按答卷编号（`joinid`）去重；答卷编号缺失时按（问卷 ID + 提交时间 + 内容）组合去重。
+
+
 ## 开发指南
 
 ### 修改业务逻辑
@@ -322,6 +435,7 @@ GET http://localhost:5000/api/tduck/fields
 | 文件 | 功能 | 修改时机 |
 |------|------|----------|
 | `questionnaire_parser.py` | 解析 tduck 表单数据 | 表单字段有变化时 |
+| `wjx_parser.py` | 解析问卷星数据 | 问卷题目有变化时 |
 | `content_filter.py` | 敏感词过滤 | 需要调整审核规则时 |
 
 ### 添加敏感词
@@ -373,8 +487,11 @@ docker-compose logs -f
 | class_name | VARCHAR(50) | 班级 |
 | user_name | VARCHAR(50) | 姓名 |
 | wx_nickname | VARCHAR(100) | 微信昵称 |
+| source | VARCHAR(20) | 来源平台（tduck/wjx） |
 | status | VARCHAR(20) | 状态 |
 | tduck_id | INTEGER | tduck 记录 ID |
+| wjx_activity | VARCHAR(50) | 问卷星问卷 ID |
+| wjx_joinid | VARCHAR(50) | 问卷星答卷编号（去重键） |
 | halo_post_id | VARCHAR(50) | Halo 文章 ID |
 | raw_data | JSON | 原始数据 |
 | created_at | DATETIME | 创建时间 |

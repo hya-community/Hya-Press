@@ -204,6 +204,15 @@
                                 <div class="flex items-center justify-between py-2">
                                     <div class="flex items-center gap-3">
                                         <div class="w-8 h-8 bg-slate-100 rounded-lg flex items-center justify-center">
+                                            <i class="fas fa-poll text-slate-600 text-sm"></i>
+                                        </div>
+                                        <span class="text-sm text-slate-700">问卷星 API</span>
+                                    </div>
+                                    <span id="wjx-status" class="text-sm font-medium">检测中</span>
+                                </div>
+                                <div class="flex items-center justify-between py-2">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-8 h-8 bg-slate-100 rounded-lg flex items-center justify-center">
                                             <i class="fab fa-wordpress text-slate-600 text-sm"></i>
                                         </div>
                                         <span class="text-sm text-slate-700">Halo 博客</span>
@@ -284,10 +293,14 @@
                         </div>
                         <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
                             <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
-                                <i class="fas fa-download text-emerald-600"></i> 从 tduck 同步
+                                <i class="fas fa-download text-emerald-600"></i> 从表单平台同步
                             </h3>
-                            <p class="text-sm text-slate-500 mb-6">手动从 tduck API 拉取最新表单数据并存入数据库。</p>
-                            <div class="space-y-4">
+                            <p class="text-sm text-slate-500 mb-6">手动从所选表单平台（tduck / 问卷星）拉取最新数据并存入数据库。</p>
+                            <div class="flex bg-slate-100 rounded-lg p-1 mb-4">
+                                <button onclick="setSyncPlatform('tduck')" id="sync-platform-tduck" class="sync-platform-btn flex-1 px-3 py-1.5 text-sm rounded-md transition-all bg-white shadow-sm text-slate-800 font-medium">tduck</button>
+                                <button onclick="setSyncPlatform('wjx')" id="sync-platform-wjx" class="sync-platform-btn flex-1 px-3 py-1.5 text-sm rounded-md transition-all text-slate-600">问卷星 (wjx)</button>
+                            </div>
+                            <div id="sync-time-fields" class="space-y-4">
                                 <div>
                                     <label class="block text-sm font-medium text-slate-700 mb-1">开始时间（可选）</label>
                                     <input type="datetime-local" id="sync-start-time" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none">
@@ -296,11 +309,11 @@
                                     <label class="block text-sm font-medium text-slate-700 mb-1">结束时间（可选）</label>
                                     <input type="datetime-local" id="sync-end-time" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none">
                                 </div>
-                                <button onclick="syncFromTduck()" class="w-full px-4 py-3 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 transition-colors font-medium flex items-center justify-center gap-2">
-                                    <i class="fas fa-play"></i> 立即同步
-                                </button>
                             </div>
-                            <div id="tduck-sync-result" class="mt-4 hidden"></div>
+                            <button onclick="syncFromPlatform()" class="w-full px-4 py-3 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 transition-colors font-medium flex items-center justify-center gap-2">
+                                <i class="fas fa-play"></i> 立即同步
+                            </button>
+                            <div id="platform-sync-result" class="mt-4 hidden"></div>
                         </div>
                         <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6 lg:col-span-2">
                             <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
@@ -309,7 +322,7 @@
                             <div class="flex items-center justify-between py-3 border-b border-slate-100">
                                 <div>
                                     <p class="font-medium text-slate-800">自动同步</p>
-                                    <p class="text-sm text-slate-500">每 5 分钟自动从 tduck 拉取数据</p>
+                                    <p class="text-sm text-slate-500" id="scheduler-platform-desc">每 5 分钟自动从 tduck 拉取数据</p>
                                 </div>
                                 <button onclick="runScheduler()" class="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors text-sm font-medium">
                                     立即执行一次
@@ -394,12 +407,38 @@
                                     <i class="fas fa-list-alt text-indigo-600"></i>
                                 </div>
                                 <div>
-                                    <h3 class="font-bold text-slate-800">表单字段</h3>
+                                    <h3 class="font-bold text-slate-800">tduck 表单字段</h3>
                                     <p class="text-xs text-slate-500">/api/tduck/fields</p>
                                 </div>
                             </div>
                             <button onclick="testApi('fields')" class="w-full px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors text-sm font-medium">获取</button>
                             <pre id="result-fields" class="mt-3 p-3 bg-slate-50 rounded-lg text-xs overflow-x-auto hidden"></pre>
+                        </div>
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
+                            <div class="flex items-center gap-3 mb-4">
+                                <div class="w-10 h-10 bg-cyan-50 rounded-lg flex items-center justify-center">
+                                    <i class="fas fa-poll text-cyan-600"></i>
+                                </div>
+                                <div>
+                                    <h3 class="font-bold text-slate-800">问卷星连接</h3>
+                                    <p class="text-xs text-slate-500">/test/wjx</p>
+                                </div>
+                            </div>
+                            <button onclick="testApi('wjxconn')" class="w-full px-4 py-2 bg-cyan-600 text-white rounded-lg hover:bg-cyan-700 transition-colors text-sm font-medium">测试</button>
+                            <pre id="result-wjxconn" class="mt-3 p-3 bg-slate-50 rounded-lg text-xs overflow-x-auto hidden"></pre>
+                        </div>
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
+                            <div class="flex items-center gap-3 mb-4">
+                                <div class="w-10 h-10 bg-rose-50 rounded-lg flex items-center justify-center">
+                                    <i class="fas fa-clipboard-list text-rose-600"></i>
+                                </div>
+                                <div>
+                                    <h3 class="font-bold text-slate-800">问卷星题目</h3>
+                                    <p class="text-xs text-slate-500">/api/wjx/fields</p>
+                                </div>
+                            </div>
+                            <button onclick="testApi('wjxfields')" class="w-full px-4 py-2 bg-rose-600 text-white rounded-lg hover:bg-rose-700 transition-colors text-sm font-medium">获取</button>
+                            <pre id="result-wjxfields" class="mt-3 p-3 bg-slate-50 rounded-lg text-xs overflow-x-auto hidden"></pre>
                         </div>
                     </div>
                 </div>
@@ -428,8 +467,52 @@
                             </button>
                             <div id="reload-config-result" class="mt-4 hidden"></div>
                             <div class="mt-4 text-xs text-slate-500 space-y-1">
-                                <p><strong>支持热更新：</strong> tduck.api_key, halo.api_token, tduck.field_ids, review.*, content_filter.*</p>
+                                <p><strong>支持热更新：</strong> tduck.api_key, wjx.api_key, halo.api_token, tduck.field_ids, wjx.field_ids, review.*, content_filter.*</p>
                                 <p><strong>需重启：</strong> database.path, app.host/port</p>
+                            </div>
+                        </div>
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fas fa-random text-primary-600"></i> 表单平台选择（二选一）
+                            </h3>
+                            <p class="text-sm text-slate-500 mb-4">启用问卷星会自动禁用 tduck（反之亦然）。被禁用平台的 Webhook 将返回 403。切换会写入 config.json 并热更新，不触碰 api_key 等敏感配置。</p>
+                            <div class="space-y-3 mb-4">
+                                <button onclick="selectConfigPlatform('tduck')" id="cfg-platform-tduck" class="cfg-platform-btn w-full px-4 py-3 rounded-xl border-2 border-slate-200 hover:border-primary-300 hover:bg-primary-50 text-left transition-all">
+                                    <div class="flex items-center justify-between">
+                                        <span class="font-medium text-slate-800">tduck</span>
+                                        <span class="text-xs text-slate-500">tduck 表单平台</span>
+                                    </div>
+                                </button>
+                                <button onclick="selectConfigPlatform('wjx')" id="cfg-platform-wjx" class="cfg-platform-btn w-full px-4 py-3 rounded-xl border-2 border-slate-200 hover:border-primary-300 hover:bg-primary-50 text-left transition-all">
+                                    <div class="flex items-center justify-between">
+                                        <span class="font-medium text-slate-800">问卷星 (wjx)</span>
+                                        <span class="text-xs text-slate-500">问卷星开放平台 API</span>
+                                    </div>
+                                </button>
+                            </div>
+                            <button onclick="savePlatformSelection()" class="w-full px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium">保存并切换</button>
+                            <div id="platform-switch-result" class="mt-4 hidden"></div>
+                        </div>
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fas fa-file-alt text-cyan-600"></i> 问卷星信息填写
+                            </h3>
+                            <p class="text-sm text-slate-500 mb-4">填写问卷星开放平台 ApiKey 和问卷 ID，保存后直接写入 config.json 并热更新生效，无需手动改文件。</p>
+                            <div class="space-y-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">问卷星 ApiKey <span id="wjx-api-key-status" class="text-xs font-normal text-slate-400"></span></label>
+                                    <input type="password" id="wjx-api-key" placeholder="已配置则留空不修改" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                    <p class="text-xs text-slate-500 mt-1">OpenAPI 需问卷星开放平台权限（企业版或联系客服开通）；留空表示保持当前值</p>
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">问卷 ID（activity）</label>
+                                    <input type="text" id="wjx-activity" placeholder="如 5657754" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                    <p class="text-xs text-slate-500 mt-1">问卷星问卷链接中的数字 ID，例如 https://www.wjx.cn/vm/xxxxx.aspx</p>
+                                </div>
+                                <button onclick="saveWjxConfig()" class="w-full px-4 py-2 bg-cyan-600 text-white rounded-lg hover:bg-cyan-700 transition-colors text-sm font-medium">
+                                    <i class="fas fa-save mr-1"></i>保存问卷星配置
+                                </button>
+                                <div id="wjx-config-result" class="hidden"></div>
                             </div>
                         </div>
                         <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6 lg:col-span-2">
@@ -481,6 +564,9 @@
         let currentFilter = 'all';
         let currentPostId = null;
         let selectedPostIds = new Set();
+        let platformConfig = null;              // /api/config/info 缓存（tduck/wjx 启用状态）
+        let syncPlatform = 'tduck';             // 同步页当前选中平台
+        let configPlatformSelection = 'tduck';  // 配置页待保存的平台选择
 
         // Init
         document.addEventListener('DOMContentLoaded', () => {
@@ -537,7 +623,7 @@
 
             if (page === 'dashboard') loadDashboard();
             if (page === 'posts') loadPosts();
-            if (page === 'sync') loadSchedulerStatus();
+            if (page === 'sync') { loadSchedulerStatus(); initSyncPage(); }
             if (page === 'config') loadBackendConfig();
         }
 
@@ -728,6 +814,8 @@
                         <div class="grid grid-cols-2 gap-4 text-sm">
                             <div><span class="text-slate-500">tduck ID:</span> <span class="text-slate-800">${escapeHtml(String(p.tduck_id)) || '-'}</span></div>
                             <div><span class="text-slate-500">序号:</span> <span class="text-slate-800">${escapeHtml(String(p.tduck_serial)) || '-'}</span></div>
+                            ${p.wjx_activity ? `<div><span class="text-slate-500">问卷ID:</span> <span class="text-slate-800">${escapeHtml(String(p.wjx_activity))}</span></div>` : ''}
+                            ${p.wjx_joinid ? `<div><span class="text-slate-500">答卷编号:</span> <span class="text-slate-800">${escapeHtml(String(p.wjx_joinid))}</span></div>` : ''}
                             <div><span class="text-slate-500">提交时间:</span> <span class="text-slate-800">${escapeHtml(p.submit_time) || '-'}</span></div>
                             <div><span class="text-slate-500">提交地点:</span> <span class="text-slate-800">${escapeHtml(p.submit_address) || '-'}</span></div>
                             <div><span class="text-slate-500">微信昵称:</span> <span class="text-slate-800">${escapeHtml(p.wx_nickname || '-')}</span></div>
@@ -809,7 +897,63 @@
             }
         }
 
-        async function syncFromTduck() {
+        // 平台配置（tduck/wjx 二选一）
+        async function loadPlatformConfig() {
+            try { platformConfig = await apiGet('/api/config/info'); }
+            catch (e) { platformConfig = null; }
+            return platformConfig;
+        }
+
+        function getCurrentPlatform() {
+            const t = platformConfig?.tduck?.enabled;
+            const w = platformConfig?.wjx?.enabled;
+            if (w && !t) return 'wjx';
+            return 'tduck'; // 双启用或双禁用时默认 tduck
+        }
+
+        async function initSyncPage() {
+            if (!platformConfig) await loadPlatformConfig();
+            syncPlatform = getCurrentPlatform();
+            updateSyncPlatformUI();
+        }
+
+        function updateSyncPlatformUI() {
+            // segmented control 选中态
+            document.querySelectorAll('.sync-platform-btn').forEach(btn => {
+                btn.classList.remove('bg-white', 'shadow-sm', 'text-slate-800', 'font-medium');
+                btn.classList.add('text-slate-600');
+            });
+            const active = document.getElementById(`sync-platform-${syncPlatform}`);
+            if (active) {
+                active.classList.add('bg-white', 'shadow-sm', 'text-slate-800', 'font-medium');
+                active.classList.remove('text-slate-600');
+            }
+            // 时间输入仅 tduck 显示（问卷星接口无时间参数）
+            document.getElementById('sync-time-fields').classList.toggle('hidden', syncPlatform !== 'tduck');
+            // 定时任务描述显示当前平台
+            document.getElementById('scheduler-platform-desc').textContent =
+                `每 5 分钟自动从${syncPlatform === 'wjx' ? '问卷星' : 'tduck'}拉取数据`;
+        }
+
+        function setSyncPlatform(p) {
+            syncPlatform = p;
+            updateSyncPlatformUI();
+        }
+
+        async function syncFromPlatform() {
+            if (syncPlatform === 'wjx') {
+                try {
+                    const res = await apiPost('/api/wjx/sync');
+                    const div = document.getElementById('platform-sync-result');
+                    div.classList.remove('hidden');
+                    div.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">成功: ${res.success}, 跳过: ${res.skipped}, 失败: ${res.error}</div>`;
+                    showToast(`同步完成: ${res.success} 条成功`);
+                    if (currentPage === 'dashboard') loadDashboard();
+                } catch (e) {
+                    showToast('同步失败: ' + e.message, 'error');
+                }
+                return;
+            }
             const start = document.getElementById('sync-start-time').value;
             const end = document.getElementById('sync-end-time').value;
             const body = {};
@@ -817,7 +961,7 @@
             if (end) body.end_time = end.replace('T', ' ') + ':00';
             try {
                 const res = await apiPost('/api/tduck/sync', body);
-                const div = document.getElementById('tduck-sync-result');
+                const div = document.getElementById('platform-sync-result');
                 div.classList.remove('hidden');
                 div.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">成功: ${res.success}, 跳过: ${res.skipped}, 失败: ${res.error}</div>`;
                 showToast(`同步完成: ${res.success} 条成功`);
@@ -858,7 +1002,9 @@
                 halo: '/test/halo',
                 categories: '/test/halo/categories',
                 tags: '/test/halo/tags',
-                fields: '/api/tduck/fields'
+                fields: '/api/tduck/fields',
+                wjxconn: '/test/wjx',
+                wjxfields: '/api/wjx/fields'
             };
             const pre = document.getElementById(`result-${type}`);
             pre.classList.remove('hidden');
@@ -896,9 +1042,88 @@
             pre.textContent = '加载中...';
             try {
                 const data = await apiGet('/api/config/info');
+                platformConfig = data;  // 同步更新全局平台状态缓存
                 pre.textContent = JSON.stringify(data, null, 2);
             } catch (e) {
                 pre.textContent = '加载失败: ' + e.message;
+            }
+            initConfigPlatformCard();
+            initWjxConfigCard();
+        }
+
+        // 配置页：问卷星信息填写
+        function initWjxConfigCard() {
+            if (!platformConfig) return;
+            document.getElementById('wjx-activity').value = platformConfig?.wjx?.activity || '';
+            const statusEl = document.getElementById('wjx-api-key-status');
+            statusEl.textContent = platformConfig?.wjx?.has_api_key ? '✓ 已配置' : '未配置';
+            statusEl.classList.toggle('text-emerald-500', !!platformConfig?.wjx?.has_api_key);
+            statusEl.classList.toggle('text-slate-400', !platformConfig?.wjx?.has_api_key);
+        }
+
+        async function saveWjxConfig() {
+            try {
+                const body = {};
+                const apiKey = document.getElementById('wjx-api-key').value.trim();
+                const activity = document.getElementById('wjx-activity').value.trim();
+                // 留空表示不修改
+                if (apiKey) body.api_key = apiKey;
+                if (activity) body.activity = activity;
+                if (Object.keys(body).length === 0) {
+                    showToast('请至少填写一项', 'error');
+                    return;
+                }
+                const res = await apiPost('/api/config/wjx', body);
+                const div = document.getElementById('wjx-config-result');
+                div.classList.remove('hidden');
+                div.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">${JSON.stringify(res, null, 2)}</div>`;
+                document.getElementById('wjx-api-key').value = '';
+                await loadPlatformConfig();
+                initWjxConfigCard();
+                loadBackendConfig();
+                checkApiStatus();
+                showToast('问卷星配置已保存并生效');
+            } catch (e) {
+                showToast('保存失败: ' + e.message, 'error');
+            }
+        }
+
+        // 配置页：表单平台二选一
+        function initConfigPlatformCard() {
+            if (!platformConfig) return;
+            configPlatformSelection = getCurrentPlatform();
+            updateConfigPlatformUI();
+        }
+
+        function updateConfigPlatformUI() {
+            document.querySelectorAll('.cfg-platform-btn').forEach(btn => {
+                btn.classList.remove('border-primary-600', 'bg-primary-50');
+                btn.classList.add('border-slate-200');
+            });
+            const active = document.getElementById(`cfg-platform-${configPlatformSelection}`);
+            if (active) {
+                active.classList.add('border-primary-600', 'bg-primary-50');
+                active.classList.remove('border-slate-200');
+            }
+        }
+
+        function selectConfigPlatform(p) {
+            configPlatformSelection = p;
+            updateConfigPlatformUI();
+        }
+
+        async function savePlatformSelection() {
+            try {
+                const res = await apiPost('/api/config/platform', { platform: configPlatformSelection });
+                const div = document.getElementById('platform-switch-result');
+                div.classList.remove('hidden');
+                div.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">${JSON.stringify(res, null, 2)}</div>`;
+                await loadPlatformConfig();
+                loadBackendConfig();
+                checkApiStatus();
+                showToast(`已切换到 ${res.platform === 'wjx' ? '问卷星' : 'tduck'}`);
+            } catch (e) {
+                showToast('切换失败: ' + e.message, 'error');
             }
         }
 
@@ -916,11 +1141,31 @@
                 document.getElementById('health-status').innerHTML = '<span class="text-red-600 font-medium">离线</span>';
             }
 
-            try {
-                const tduck = await apiGet('/test/tduck');
-                document.getElementById('tduck-status').innerHTML = `<span class="text-emerald-600 font-medium">${tduck.status === 'ok' ? '正常' : '异常'}</span>`;
-            } catch (e) {
-                document.getElementById('tduck-status').innerHTML = '<span class="text-red-600 font-medium">离线</span>';
+            // 先取平台启用状态，禁用时不探测连接、显示"已禁用"
+            await loadPlatformConfig();
+            const tduckEnabled = platformConfig?.tduck?.enabled;
+            const wjxEnabled = platformConfig?.wjx?.enabled;
+
+            if (tduckEnabled) {
+                try {
+                    const tduck = await apiGet('/test/tduck');
+                    document.getElementById('tduck-status').innerHTML = `<span class="text-emerald-600 font-medium">${tduck.status === 'ok' ? '正常' : '异常'}</span>`;
+                } catch (e) {
+                    document.getElementById('tduck-status').innerHTML = '<span class="text-red-600 font-medium">离线</span>';
+                }
+            } else {
+                document.getElementById('tduck-status').innerHTML = '<span class="text-amber-600 font-medium">已禁用</span>';
+            }
+
+            if (wjxEnabled) {
+                try {
+                    const wjx = await apiGet('/test/wjx');
+                    document.getElementById('wjx-status').innerHTML = `<span class="text-emerald-600 font-medium">${wjx.status === 'ok' ? '正常' : '异常'}</span>`;
+                } catch (e) {
+                    document.getElementById('wjx-status').innerHTML = '<span class="text-red-600 font-medium">离线</span>';
+                }
+            } else {
+                document.getElementById('wjx-status').innerHTML = '<span class="text-amber-600 font-medium">已禁用</span>';
             }
 
             try {

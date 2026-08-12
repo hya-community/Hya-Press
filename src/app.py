@@ -12,12 +12,14 @@ Flask 主入口
 6. 后续可通过 API 将数据库中的投稿同步到 Halo 博客
 """
 
+import json
 import logging
 import os
 from datetime import datetime
 from flask import Flask, request, jsonify, send_from_directory
 from src.config import config
 from src.services.tduck_client import TduckClient
+from src.services.wjx_client import WjxClient
 from src.services.halo_client import HaloClient
 from src.utils.logger import setup_logger
 from src.database import init_db, get_session, close_db
@@ -65,7 +67,8 @@ def create_app() -> Flask:
 
     # ========== 客户端初始化 ==========
     tduck_client = TduckClient()
-    
+    wjx_client = WjxClient()
+
     halo_enabled = config.halo.get("enabled", False)
     halo_client = HaloClient() if halo_enabled else None
     if not halo_enabled:
@@ -106,6 +109,12 @@ def create_app() -> Flask:
         - Method: POST
         - Content-Type: application/json
         """
+        # 严格二选一：tduck 被禁用时拒绝接收（函数内局部导入，避免模块级 config 绑定失效）
+        from src.config import config as current_config
+        if not current_config.tduck.get("enabled", True):
+            logger.warning("tduck 平台已禁用，拒绝 Webhook")
+            return jsonify({"error": "tduck 平台已禁用", "code": "platform_disabled"}), 403
+
         logger.info("收到 tduck Webhook 请求")
 
         try:
@@ -150,22 +159,7 @@ def create_app() -> Flask:
                     }), 200
 
             session = get_session()
-            post = Post(
-                title=filtered_data["title"],
-                content=filtered_data["content"],
-                class_name=filtered_data.get("class_name"),
-                user_name=filtered_data.get("user_name"),
-                wx_nickname=filtered_data.get("wx_nickname"),
-                wx_openid=filtered_data.get("wx_openid"),
-                wx_avatar=filtered_data.get("wx_avatar"),
-                submit_address=filtered_data.get("submit_address"),
-                submit_time=filtered_data.get("submit_time"),
-                tags=filtered_data.get("tags", []),
-                status="pending",
-                tduck_id=filtered_data.get("tduck_id"),
-                tduck_serial=filtered_data.get("tduck_serial"),
-                raw_data=filtered_data.get("raw_data"),
-            )
+            post = Post.from_parsed(filtered_data)
             session.add(post)
             session.commit()
 
@@ -184,6 +178,111 @@ def create_app() -> Flask:
 
         except Exception as e:
             logger.error(f"处理 Webhook 时发生错误: {str(e)}", exc_info=True)
+            return jsonify({"error": f"服务器内部错误: {str(e)}"}), 500
+
+    @app.route("/webhook/wjx", methods=["POST"])
+    def handle_wjx_webhook():
+        """
+        问卷星数据推送 Webhook 处理接口
+
+        接收问卷星的数据推送（在问卷设置中配置推送地址为 http://your-server:5000/webhook/wjx），
+        流程与 tduck Webhook 一致：
+        1. 验证数据推送格式
+        2. 解析表单数据（hooks/wjx_parser.py）
+        3. 敏感词过滤（hooks/content_filter.py）
+        4. AI审核（hooks/ai_review.py，可选）
+        5. 存入数据库（状态为 pending）
+
+        问卷星数据推送配置：
+        - URL: http://your-server:5000/webhook/wjx
+        - Method: POST
+        - Content-Type: application/json
+        """
+        # 严格二选一：问卷星被禁用时拒绝接收（函数内局部导入，避免模块级 config 绑定失效）
+        from src.config import config as current_config
+        if not current_config.wjx.get("enabled", False):
+            logger.warning("问卷星平台已禁用，拒绝数据推送")
+            return jsonify({"error": "问卷星平台已禁用", "code": "platform_disabled"}), 403
+
+        logger.info("收到问卷星数据推送请求")
+
+        try:
+            data = request.get_json()
+            if not data:
+                logger.warning("数据推送请求体为空")
+                return jsonify({"error": "请求体为空"}), 400
+
+            if not wjx_client.validate_push_payload(data):
+                logger.warning("数据推送格式验证失败")
+                return jsonify({"error": "数据格式无效"}), 400
+
+            logger.info(
+                f"接收到问卷星答卷，问卷ID: {data.get('activity')}, "
+                f"答卷编号: {data.get('joinid')}"
+            )
+
+            from src.hooks.wjx_parser import parse_wjx_push
+
+            parsed_data = parse_wjx_push(data)
+            logger.info(f"解析后的数据 - 标题: {parsed_data['title']}, 作者姓名: {parsed_data['user_name']}")
+
+            # 按答卷编号去重（数据推送失败时有重试机制，避免重复入库）
+            joinid = parsed_data.get("wjx_joinid")
+            if joinid:
+                session = get_session()
+                existing = session.query(Post).filter(Post.wjx_joinid == joinid).first()
+                if existing:
+                    logger.info(f"答卷 {joinid} 已存在（ID: {existing.id}），跳过")
+                    return jsonify({
+                        "status": "duplicate",
+                        "message": "答卷已存在，跳过",
+                        "post_id": existing.id
+                    }), 200
+
+            from src.hooks.content_filter import filter_content
+
+            filtered_result = filter_content(parsed_data)
+            if not filtered_result["passed"]:
+                logger.warning(f"内容未通过敏感词过滤: {filtered_result['reason']}")
+                return jsonify({
+                    "status": "filtered",
+                    "reason": filtered_result["reason"]
+                }), 200
+
+            filtered_data = filtered_result["data"]
+
+            review_config = config.review
+            if review_config.get("enable_ai_review", False):
+                from src.hooks.ai_review import review_content
+
+                review_result = review_content(filtered_data)
+                if not review_result["approved"]:
+                    logger.warning(f"内容未通过AI审核: {review_result['reason']}")
+                    return jsonify({
+                        "status": "pending_review",
+                        "reason": review_result["reason"]
+                    }), 200
+
+            session = get_session()
+            post = Post.from_parsed(filtered_data)
+            session.add(post)
+            session.commit()
+
+            logger.info(f"投稿已存入数据库，ID: {post.id}, 作者: {post.author}")
+            return jsonify({
+                "status": "success",
+                "message": "投稿已存入数据库",
+                "post_id": post.id,
+                "title": filtered_data["title"],
+                "author": post.author
+            }), 200
+
+        except ValueError as e:
+            logger.warning(f"数据验证失败: {str(e)}")
+            return jsonify({"error": str(e)}), 400
+
+        except Exception as e:
+            logger.error(f"处理数据推送时发生错误: {str(e)}", exc_info=True)
             return jsonify({"error": f"服务器内部错误: {str(e)}"}), 500
 
     @app.route("/api/posts", methods=["GET"])
@@ -464,22 +563,7 @@ def create_app() -> Flask:
                         skip_count += 1
                         continue
 
-                    post = Post(
-                        title=filtered_data["title"],
-                        content=filtered_data["content"],
-                        class_name=filtered_data.get("class_name"),
-                        user_name=filtered_data.get("user_name"),
-                        wx_nickname=filtered_data.get("wx_nickname"),
-                        wx_openid=filtered_data.get("wx_openid"),
-                        wx_avatar=filtered_data.get("wx_avatar"),
-                        submit_address=filtered_data.get("submit_address"),
-                        submit_time=filtered_data.get("submit_time"),
-                        tags=filtered_data.get("tags", []),
-                        status="pending",
-                        tduck_id=filtered_data.get("tduck_id"),
-                        tduck_serial=filtered_data.get("tduck_serial"),
-                        raw_data=filtered_data.get("raw_data"),
-                    )
+                    post = Post.from_parsed(filtered_data)
                     session.add(post)
                     session.commit()
 
@@ -506,6 +590,93 @@ def create_app() -> Flask:
             logger.error(f"同步数据时发生错误: {str(e)}", exc_info=True)
             return jsonify({"error": str(e)}), 500
 
+    @app.route("/api/wjx/sync", methods=["POST"])
+    def sync_wjx_data():
+        """
+        手动触发问卷星数据同步
+
+        从问卷星开放平台 API 获取答卷数据并存入数据库。
+        用于首次迁移或补同步历史答卷。
+
+        需要 config.json 中配置:
+        - wjx.api_key（开放平台 ApiKey）
+        - wjx.activity（问卷 ID）
+
+        去重规则：按答卷编号（wjx_joinid）去重；
+        答卷编号缺失时按（问卷ID + 提交时间 + 内容）组合去重。
+        """
+        logger.info("收到问卷星手动同步请求")
+
+        try:
+            records = wjx_client.get_responses()
+            logger.info(f"获取到 {len(records)} 条答卷，开始同步...")
+
+            from src.hooks.wjx_parser import parse_wjx_push
+            from src.hooks.content_filter import filter_content
+
+            session = get_session()
+            success_count = 0
+            skip_count = 0
+            error_count = 0
+
+            for record in records:
+                try:
+                    parsed_data = parse_wjx_push(record)
+
+                    # 去重：答卷编号优先，缺失时用（问卷ID+提交时间+内容）组合
+                    joinid = parsed_data.get("wjx_joinid")
+                    existing = None
+                    if joinid:
+                        existing = session.query(Post).filter(
+                            Post.wjx_joinid == joinid
+                        ).first()
+                    else:
+                        existing = session.query(Post).filter(
+                            Post.wjx_activity == parsed_data.get("wjx_activity"),
+                            Post.submit_time == parsed_data.get("submit_time"),
+                            Post.content == parsed_data.get("content"),
+                        ).first()
+
+                    if existing:
+                        logger.debug(f"答卷 {joinid or '（无编号）'} 已存在，跳过")
+                        skip_count += 1
+                        continue
+
+                    filtered_result = filter_content(parsed_data)
+                    if not filtered_result["passed"]:
+                        logger.warning(f"跳过答卷 {joinid or record.get('joinid')}: 未通过敏感词过滤")
+                        skip_count += 1
+                        continue
+
+                    filtered_data = filtered_result["data"]
+
+                    post = Post.from_parsed(filtered_data)
+                    session.add(post)
+                    session.commit()
+
+                    success_count += 1
+                    logger.info(f"成功同步答卷 {joinid or '（无编号）'}: {filtered_data['title']}")
+
+                except ValueError as e:
+                    logger.warning(f"跳过无效答卷 {record.get('joinid')}: {e}")
+                    skip_count += 1
+
+                except Exception as e:
+                    logger.error(f"同步答卷 {record.get('joinid')} 失败: {e}")
+                    error_count += 1
+
+            return jsonify({
+                "status": "completed",
+                "total": len(records),
+                "success": success_count,
+                "skipped": skip_count,
+                "error": error_count
+            }), 200
+
+        except Exception as e:
+            logger.error(f"同步问卷星数据时发生错误: {str(e)}", exc_info=True)
+            return jsonify({"error": str(e)}), 500
+
     @app.route("/api/tduck/fields", methods=["GET"])
     def get_tduck_fields():
         """
@@ -529,6 +700,25 @@ def create_app() -> Flask:
 
         except Exception as e:
             logger.error(f"获取字段定义失败: {str(e)}", exc_info=True)
+            return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/wjx/fields", methods=["GET"])
+    def get_wjx_fields():
+        """
+        获取问卷星问卷题目定义
+
+        用于查看问卷的题目列表（q1, q2, ...），
+        方便配置 config.json 中的 wjx.field_ids。
+        """
+        try:
+            info = wjx_client.get_form_info()
+            return jsonify({
+                "status": "success",
+                "info": info
+            }), 200
+
+        except Exception as e:
+            logger.error(f"获取问卷题目失败: {str(e)}", exc_info=True)
             return jsonify({"error": str(e)}), 500
 
     @app.route("/test/halo", methods=["GET"])
@@ -602,6 +792,19 @@ def create_app() -> Flask:
         except Exception as e:
             return jsonify({"error": str(e)}), 500
 
+    @app.route("/test/wjx", methods=["GET"])
+    def test_wjx_connection():
+        """测试问卷星开放平台 API 连接"""
+        try:
+            info = wjx_client.get_form_info()
+            return jsonify({
+                "status": "ok",
+                "message": "成功连接到问卷星开放平台 API",
+                "activity": wjx_client.activity
+            })
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
     @app.route("/api/scheduler/status", methods=["GET"])
     def get_scheduler_status():
         """
@@ -624,11 +827,13 @@ def create_app() -> Flask:
         """
         手动触发一次同步
 
-        立即从 tduck API 获取数据并同步到数据库
+        立即执行所有启用了定时同步的表单平台（tduck / 问卷星），
+        各平台函数内部会检查自身 enabled，未启用的平台直接跳过。
         """
         try:
-            from src.scheduler import sync_tduck_data
+            from src.scheduler import sync_tduck_data, sync_wjx_data
             sync_tduck_data()
+            sync_wjx_data()
             return jsonify({
                 "status": "success",
                 "message": "同步任务已执行"
@@ -675,6 +880,119 @@ def create_app() -> Flask:
             logger.error(f"配置热更新失败: {str(e)}", exc_info=True)
             return jsonify({"error": str(e)}), 500
 
+    @app.route("/api/config/platform", methods=["POST"])
+    def switch_platform():
+        """
+        切换表单平台（tduck / 问卷星严格二选一）
+
+        将所选平台的 enabled 标记写入 config.json 并热更新：
+        - 所选平台启用，另一个平台自动禁用
+        - 被禁用平台的 Webhook 将返回 403
+        - 只修改 enabled 标记，不触碰 api_key 等敏感配置
+
+        使用方法：
+        POST /api/config/platform
+        Body: {"platform": "tduck" | "wjx"}
+        """
+        # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
+        from src.config import config as current_config
+
+        try:
+            body = request.get_json(silent=True) or {}
+            platform = body.get("platform")
+
+            if platform not in ("tduck", "wjx"):
+                return jsonify({"error": "无效的平台，仅支持 tduck 或 wjx"}), 400
+
+            config_path = current_config.get_config_path()
+            if not config_path:
+                return jsonify({"error": "未找到配置文件路径"}), 500
+
+            with open(config_path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+
+            # 互斥启用：所选平台启用，另一个禁用（setdefault 兼容配置段缺失的情况）
+            raw.setdefault("tduck", {})["enabled"] = (platform == "tduck")
+            raw.setdefault("wjx", {})["enabled"] = (platform == "wjx")
+
+            # 先写临时文件再原子替换，防止中途崩溃损坏配置文件
+            tmp_path = config_path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(raw, f, ensure_ascii=False, indent=4)
+            os.replace(tmp_path, config_path)
+
+            if not current_config.reload():
+                return jsonify({"error": "配置热更新失败"}), 500
+
+            logger.info(f"表单平台已切换为: {platform}")
+            return jsonify({
+                "status": "success",
+                "platform": platform,
+                "tduck_enabled": current_config.tduck.get("enabled", True),
+                "wjx_enabled": current_config.wjx.get("enabled", False),
+                "config_path": config_path
+            })
+        except Exception as e:
+            logger.error(f"切换表单平台失败: {str(e)}", exc_info=True)
+            return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/config/wjx", methods=["POST"])
+    def save_wjx_config():
+        """
+        保存问卷星配置（api_key / activity）到 config.json 并热更新
+
+        供管理页前端填写问卷信息使用，无需手动编辑 config.json。
+
+        使用方法：
+        POST /api/config/wjx
+        Body: {"api_key": "xxx", "activity": "5657754"}
+        - 字段可选，未传的字段保持原值
+        - api_key 留空字符串可清除已配置的 key
+
+        注意：本接口不校验 api_key 是否有效（需要调用 /api/wjx/sync 或测试接口验证）。
+        """
+        # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
+        from src.config import config as current_config
+
+        try:
+            body = request.get_json(silent=True) or {}
+            allowed = ("api_key", "activity")
+            updates = {k: v for k, v in body.items() if k in allowed}
+            if not updates:
+                return jsonify({"error": "没有可保存的字段，支持: api_key, activity"}), 400
+
+            config_path = current_config.get_config_path()
+            if not config_path:
+                return jsonify({"error": "未找到配置文件路径"}), 500
+
+            with open(config_path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+
+            wjx = raw.setdefault("wjx", {})
+            for key, value in updates.items():
+                wjx[key] = value
+
+            # 先写临时文件再原子替换，防止中途崩溃损坏配置文件
+            tmp_path = config_path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(raw, f, ensure_ascii=False, indent=4)
+            os.replace(tmp_path, config_path)
+
+            if not current_config.reload():
+                return jsonify({"error": "配置热更新失败"}), 500
+
+            logger.info(f"问卷星配置已保存: {list(updates.keys())}")
+            return jsonify({
+                "status": "success",
+                "message": "问卷星配置已保存并生效",
+                "activity": current_config.wjx.get("activity", ""),
+                "has_api_key": bool(current_config.wjx.get("api_key")),
+                "config_path": config_path
+            })
+        except Exception as e:
+            logger.error(f"保存问卷星配置失败: {str(e)}", exc_info=True)
+            return jsonify({"error": str(e)}), 500
+
     @app.route("/api/config/info", methods=["GET"])
     def get_config_info():
         """
@@ -682,28 +1000,39 @@ def create_app() -> Flask:
 
         返回配置文件路径和主要配置项（不返回敏感信息）
         """
+        # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
+        from src.config import config as current_config
+
         try:
             return jsonify({
                 "status": "success",
-                "config_path": config.get_config_path(),
+                "config_path": current_config.get_config_path(),
                 "tduck": {
-                    "enabled": config.tduck.get("enabled", False),
-                    "base_url": config.tduck.get("base_url"),
-                    "has_api_key": bool(config.tduck.get("api_key")),
-                    "sync_enabled": config.tduck.get("sync", {}).get("enabled", False),
-                    "sync_interval": config.tduck.get("sync", {}).get("interval_minutes", 5)
+                    "enabled": current_config.tduck.get("enabled", False),
+                    "base_url": current_config.tduck.get("base_url"),
+                    "has_api_key": bool(current_config.tduck.get("api_key")),
+                    "sync_enabled": current_config.tduck.get("sync", {}).get("enabled", False),
+                    "sync_interval": current_config.tduck.get("sync", {}).get("interval_minutes", 5)
+                },
+                "wjx": {
+                    "enabled": current_config.wjx.get("enabled", False),
+                    "base_url": current_config.wjx.get("base_url"),
+                    "activity": current_config.wjx.get("activity"),
+                    "has_api_key": bool(current_config.wjx.get("api_key")),
+                    "sync_enabled": current_config.wjx.get("sync", {}).get("enabled", False),
+                    "sync_interval": current_config.wjx.get("sync", {}).get("interval_minutes", 5)
                 },
                 "halo": {
-                    "enabled": config.halo.get("enabled", False),
-                    "api_url": config.halo.get("api_url"),
-                    "has_api_token": bool(config.halo.get("api_token"))
+                    "enabled": current_config.halo.get("enabled", False),
+                    "api_url": current_config.halo.get("api_url"),
+                    "has_api_token": bool(current_config.halo.get("api_token"))
                 },
                 "review": {
-                    "enable_ai_review": config.review.get("enable_ai_review", False),
-                    "ai_review_type": config.review.get("ai_review_type")
+                    "enable_ai_review": current_config.review.get("enable_ai_review", False),
+                    "ai_review_type": current_config.review.get("ai_review_type")
                 },
                 "content_filter": {
-                    "replace_mode": config.content_filter.get("replace_mode", True)
+                    "replace_mode": current_config.content_filter.get("replace_mode", True)
                 }
             })
         except Exception as e:
@@ -783,10 +1112,10 @@ def create_app() -> Flask:
     @app.route("/webhook/questionnaire", methods=["POST"])
     def handle_questionnaire_webhook_legacy():
         """兼容旧版问卷星 Webhook 接口（已弃用）"""
-        logger.warning("收到旧版问卷星 Webhook 请求，请迁移到 /webhook/tduck")
+        logger.warning("收到旧版问卷星 Webhook 请求，请迁移到 /webhook/wjx")
         return jsonify({
             "error": "已弃用",
-            "message": "请使用新的 Webhook 端点: /webhook/tduck"
+            "message": "请使用新的 Webhook 端点: /webhook/wjx"
         }), 410
 
     @app.teardown_appcontext

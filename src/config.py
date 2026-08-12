@@ -14,7 +14,7 @@
 支持热更新（无需重启服务）：
 - 调用 Config.reload() 方法重新加载配置
 - 通过 API 接口 POST /api/config/reload 触发热更新
-- 支持热更新的配置项：tduck.api_key, halo.api_token, tduck.field_ids, review.*, content_filter.*
+- 支持热更新的配置项：tduck.api_key, wjx.api_key, halo.api_token, tduck.field_ids, wjx.field_ids, review.*, content_filter.*
 - 不支持热更新（需重启）：database.path, app.host, app.port
 
 使用方法：
@@ -179,6 +179,11 @@ class Config:
     def tduck(self) -> Dict[str, Any]:
         """获取 tduck 配置"""
         return self._config_data.get("tduck", {})
+
+    @property
+    def wjx(self) -> Dict[str, Any]:
+        """获取问卷星 (wjx) 配置"""
+        return self._config_data.get("wjx", {})
 
     @property
     def content_filter(self) -> Dict[str, Any]:

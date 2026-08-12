@@ -128,13 +128,22 @@ def _migrate_schema(engine):
                 col_type = col.type.compile(engine.dialect)
                 default_value = col.default.arg if col.default else "NULL"
 
+                # callable 默认值（如 list、datetime.now）由 ORM 层处理，
+                # 无法写入 SQL DEFAULT，迁移后新记录由 ORM 填充，旧记录为 NULL
+                if callable(default_value):
+                    default_value = "NULL"
+
                 sql = f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"
                 if default_value and default_value != "NULL":
+                    # 字符串默认值需要加引号（如 source 列的默认值 'tduck'）
+                    if isinstance(default_value, str):
+                        default_value = f"'{default_value}'"
                     sql += f" DEFAULT {default_value}"
 
                 logger.info(f"执行迁移: {sql}")
                 try:
-                    conn.execute(sql)
+                    # SQLAlchemy 2.0 要求使用 exec_driver_sql 执行原生 SQL
+                    conn.exec_driver_sql(sql)
                     conn.commit()
                     logger.info(f"成功添加列: {col_name}")
                 except Exception as e:
