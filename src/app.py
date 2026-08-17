@@ -16,6 +16,7 @@ import json
 import logging
 import os
 from datetime import datetime
+from typing import Any
 from flask import Flask, request, jsonify, send_from_directory
 from src.config import config
 from src.services.tduck_client import TduckClient
@@ -24,6 +25,104 @@ from src.services.halo_client import HaloClient
 from src.utils.logger import setup_logger
 from src.database import init_db, get_session, close_db
 from src.models import Post
+
+
+# ========== 配置更新白名单（前端可配置项） ==========
+# 全部为 config.py 文档声明的可热更新项，保存后原子写入 config.json 并热更新。
+# 键为点号嵌套路径，值为类型标记（str/int/bool/tags/secret）。
+CONFIG_UPDATE_WHITELIST = {
+    "tduck.api_key": "secret",
+    "tduck.base_url": "str",
+    "tduck.enabled": "bool",
+    "tduck.field_ids.class": "str",
+    "tduck.field_ids.name": "str",
+    "tduck.field_ids.content": "str",
+    "tduck.sync.enabled": "bool",
+    "tduck.sync.interval_minutes": "int",
+    "wjx.api_key": "secret",
+    "wjx.activity": "str",
+    "wjx.field_ids.class": "str",
+    "wjx.field_ids.name": "str",
+    "wjx.field_ids.content": "str",
+    "wjx.sync.enabled": "bool",
+    "wjx.sync.interval_minutes": "int",
+    "halo.enabled": "bool",
+    "halo.api_url": "str",
+    "halo.api_token": "secret",
+    "halo.site_name": "str",
+    "halo.timeout": "int",
+    "halo.default_category": "str",
+    "halo.default_tags": "tags",
+    "review.enable_ai_review": "bool",
+    "review.ai_review_type": "str",
+    "review.openai_api_key": "secret",
+    "content_filter.replace_mode": "bool",
+}
+
+# 空字符串表示清除（has_* 状态回到未配置）的敏感键
+SECRET_KEYS = {"tduck.api_key", "wjx.api_key", "halo.api_token", "review.openai_api_key"}
+
+
+def _coerce_config_value(key: str, value: Any) -> Any:
+    """
+    按白名单类型校验并转换配置值
+
+    Args:
+        key: 配置键（必须是白名单内）
+        value: 请求中的原始值
+
+    Returns:
+        转换后的配置值
+
+    Raises:
+        ValueError: 类型不合法
+    """
+    kind = CONFIG_UPDATE_WHITELIST[key]
+
+    if kind == "bool":
+        if not isinstance(value, bool):
+            raise ValueError(f"{key} 需要布尔值 (true/false)")
+        return value
+
+    if kind == "int":
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            raise ValueError(f"{key} 需要整数")
+        try:
+            result = int(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} 需要整数")
+        if result < 0:
+            raise ValueError(f"{key} 不能为负数")
+        return result
+
+    if kind == "tags":
+        if isinstance(value, str):
+            items = [s.strip() for s in value.split(",") if s.strip()]
+        elif isinstance(value, list) and all(isinstance(s, str) for s in value):
+            items = [s.strip() for s in value if s.strip()]
+        else:
+            raise ValueError(f"{key} 需要字符串数组")
+        return items
+
+    # str / secret
+    if not isinstance(value, str):
+        raise ValueError(f"{key} 需要字符串")
+    return value.strip()
+
+
+def get_current_platform_name(cfg) -> str:
+    """
+    获取当前启用的表单平台
+
+    与前端 getCurrentPlatform() 逻辑一致：
+    - wjx 启用且 tduck 禁用时返回 wjx
+    - 双启用或双禁用时默认 tduck
+    """
+    tduck_enabled = cfg.tduck.get("enabled", True)
+    wjx_enabled = cfg.wjx.get("enabled", False)
+    if wjx_enabled and not tduck_enabled:
+        return "wjx"
+    return "tduck"
 
 
 def create_app() -> Flask:
@@ -993,6 +1092,92 @@ def create_app() -> Flask:
             logger.error(f"保存问卷星配置失败: {str(e)}", exc_info=True)
             return jsonify({"error": str(e)}), 500
 
+    @app.route("/api/config/update", methods=["POST"])
+    def update_config():
+        """
+        通用配置更新接口（前端配置页使用）
+
+        将配置项写入 config.json 并热更新，无需手动编辑配置文件。
+        前端的所有配置（tduck/问卷星/Halo/审核/内容过滤/字段映射）都通过本接口保存。
+
+        使用方法：
+        POST /api/config/update
+        Body: {"tduck.api_key": "xxx", "halo.api_url": "https://...", ...}
+
+        规则：
+        - 键为点号嵌套路径，仅允许白名单（CONFIG_UPDATE_WHITELIST）内的配置项
+        - 布尔键传 JSON 布尔值；interval_minutes/timeout 传整数
+        - api_key/api_token 传空字符串表示清除已配置的密钥
+        - 修改定时同步（*.sync.*）后自动重排调度任务，无需重启
+        - 字段映射（field_ids）保存后解析器动态读取，立即生效
+        """
+        # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
+        from src.config import config as current_config
+
+        try:
+            body = request.get_json(silent=True) or {}
+            if not isinstance(body, dict) or not body:
+                return jsonify({
+                    "error": "请求体必须是非空 JSON 对象，如 {\"halo.api_url\": \"...\"}"
+                }), 400
+
+            updates = {}
+            for key, value in body.items():
+                if key not in CONFIG_UPDATE_WHITELIST:
+                    return jsonify({"error": f"不允许的配置项: {key}"}), 400
+                try:
+                    updates[key] = _coerce_config_value(key, value)
+                except ValueError as e:
+                    return jsonify({"error": str(e)}), 400
+
+            config_path = current_config.get_config_path()
+            if not config_path:
+                return jsonify({"error": "未找到配置文件路径"}), 500
+
+            with open(config_path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+
+            for key, value in updates.items():
+                parts = key.split(".")
+                node = raw
+                for part in parts[:-1]:
+                    child = node.setdefault(part, {})
+                    if not isinstance(child, dict):
+                        child = {}
+                        node[part] = child
+                    node = child
+                leaf = parts[-1]
+                # 敏感字段空字符串 = 清除（has_* 状态回到未配置）
+                if value == "" and key in SECRET_KEYS:
+                    node.pop(leaf, None)
+                else:
+                    node[leaf] = value
+
+            # 先写临时文件再原子替换，防止中途崩溃损坏配置文件
+            tmp_path = config_path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(raw, f, ensure_ascii=False, indent=4)
+            os.replace(tmp_path, config_path)
+
+            if not current_config.reload():
+                return jsonify({"error": "配置热更新失败"}), 500
+
+            # 定时同步配置变化时重排调度任务，无需重启
+            if any(k.startswith(("tduck.sync.", "wjx.sync.")) for k in updates):
+                from src.scheduler import reschedule_jobs
+                reschedule_jobs()
+
+            logger.info(f"配置已更新: {list(updates.keys())}")
+            return jsonify({
+                "status": "success",
+                "message": "配置已保存并生效",
+                "updated": list(updates.keys()),
+                "config_path": config_path,
+            })
+        except Exception as e:
+            logger.error(f"更新配置失败: {str(e)}", exc_info=True)
+            return jsonify({"error": str(e)}), 500
+
     @app.route("/api/config/info", methods=["GET"])
     def get_config_info():
         """
@@ -1011,6 +1196,7 @@ def create_app() -> Flask:
                     "enabled": current_config.tduck.get("enabled", False),
                     "base_url": current_config.tduck.get("base_url"),
                     "has_api_key": bool(current_config.tduck.get("api_key")),
+                    "field_ids": current_config.tduck.get("field_ids", {}),
                     "sync_enabled": current_config.tduck.get("sync", {}).get("enabled", False),
                     "sync_interval": current_config.tduck.get("sync", {}).get("interval_minutes", 5)
                 },
@@ -1019,17 +1205,23 @@ def create_app() -> Flask:
                     "base_url": current_config.wjx.get("base_url"),
                     "activity": current_config.wjx.get("activity"),
                     "has_api_key": bool(current_config.wjx.get("api_key")),
+                    "field_ids": current_config.wjx.get("field_ids", {}),
                     "sync_enabled": current_config.wjx.get("sync", {}).get("enabled", False),
                     "sync_interval": current_config.wjx.get("sync", {}).get("interval_minutes", 5)
                 },
                 "halo": {
                     "enabled": current_config.halo.get("enabled", False),
                     "api_url": current_config.halo.get("api_url"),
-                    "has_api_token": bool(current_config.halo.get("api_token"))
+                    "has_api_token": bool(current_config.halo.get("api_token")),
+                    "site_name": current_config.halo.get("site_name"),
+                    "timeout": current_config.halo.get("timeout"),
+                    "default_category": current_config.halo.get("default_category"),
+                    "default_tags": current_config.halo.get("default_tags", [])
                 },
                 "review": {
                     "enable_ai_review": current_config.review.get("enable_ai_review", False),
-                    "ai_review_type": current_config.review.get("ai_review_type")
+                    "ai_review_type": current_config.review.get("ai_review_type"),
+                    "has_openai_api_key": bool(current_config.review.get("openai_api_key"))
                 },
                 "content_filter": {
                     "replace_mode": current_config.content_filter.get("replace_mode", True)
@@ -1037,6 +1229,60 @@ def create_app() -> Flask:
             })
         except Exception as e:
             return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/config/fields", methods=["GET"])
+    def get_config_fields():
+        """
+        获取表单平台字段定义与映射建议（字段同步功能）
+
+        Query Parameters:
+        - platform: tduck / wjx，缺省自动取当前启用的平台
+          （双启用/双禁用时默认 tduck，与前端 getCurrentPlatform() 一致）
+
+        返回:
+        {
+            "platform": "tduck",
+            "fields": [{"value", "label", "type"}],    # 平台字段定义
+            "mapping": {"class", "name", "content"},   # 当前 config 中的映射（可为 null）
+            "suggested": {"class", "name", "content"}  # 按 label 关键词的自动建议
+        }
+
+        字段拉取失败时返回 200 + {"status": "error", "message"}，
+        前端可提示原因而不阻断页面。
+        """
+        # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
+        from src.config import config as current_config
+
+        platform = request.args.get("platform") or get_current_platform_name(current_config)
+
+        try:
+            if platform not in ("tduck", "wjx"):
+                return jsonify({"error": "无效的平台，仅支持 tduck 或 wjx"}), 400
+
+            from src.services.field_sync import build_wjx_field_list, suggest_field_mapping
+
+            if platform == "tduck":
+                fields = tduck_client.get_form_fields()
+            else:
+                fields = build_wjx_field_list(wjx_client.get_form_info())
+
+            field_ids = current_config.get(platform, {}).get("field_ids", {}) or {}
+
+            return jsonify({
+                "status": "success",
+                "platform": platform,
+                "fields": fields,
+                "mapping": {
+                    "class": field_ids.get("class") or None,
+                    "name": field_ids.get("name") or None,
+                    "content": field_ids.get("content") or None,
+                },
+                "suggested": suggest_field_mapping(fields),
+            }), 200
+
+        except Exception as e:
+            logger.warning(f"获取 {platform} 字段失败: {e}")
+            return jsonify({"status": "error", "message": str(e)}), 200
 
     @app.route("/api/posts/create", methods=["POST"])
     def create_post_manually():

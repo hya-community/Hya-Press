@@ -6,10 +6,14 @@ import pytest
 from src.hooks.questionnaire_parser import (
     parse_questionnaire,
     parse_from_api_response,
-    FIELD_CLASS,
-    FIELD_NAME,
-    FIELD_CONTENT,
+    get_field_ids,
 )
+
+# 模块加载时的字段映射快照（等价于旧的 FIELD_* 常量，保持用例零改动）
+_FIELD_IDS = get_field_ids()
+FIELD_CLASS = _FIELD_IDS["class"]
+FIELD_NAME = _FIELD_IDS["name"]
+FIELD_CONTENT = _FIELD_IDS["content"]
 
 
 def make_webhook_data(

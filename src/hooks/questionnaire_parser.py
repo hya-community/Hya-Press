@@ -65,11 +65,28 @@ def _safe_str(value: Any) -> str | None:
 # tduck 字段映射配置
 # ========================================
 
-# 从配置文件读取字段 ID（优先），如果没有配置则使用默认值
-tduck_field_ids = config.tduck.get("field_ids", {})
-FIELD_CLASS = tduck_field_ids.get("class", "input1773416359370")      # 班级字段 ID
-FIELD_NAME = tduck_field_ids.get("name", "input1773416363353")        # 姓名字段 ID
-FIELD_CONTENT = tduck_field_ids.get("content", "textarea1773416364971")  # 投稿内容字段 ID
+# 默认字段 ID（config.json 未配置 tduck.field_ids 时的兜底值）
+FIELD_CLASS_DEFAULT = "input1773416359370"      # 班级字段 ID
+FIELD_NAME_DEFAULT = "input1773416363353"       # 姓名字段 ID
+FIELD_CONTENT_DEFAULT = "textarea1773416364971"  # 投稿内容字段 ID
+
+
+def get_field_ids() -> Dict[str, str]:
+    """
+    动态读取 tduck 字段映射配置
+
+    每次解析时从 config 读取，保证前端保存 field_ids 后热更新立即生效
+    （无需重启服务）。配置缺失或值为 null 时回退到默认值。
+
+    Returns:
+        {"class": ..., "name": ..., "content": ...} 字段 ID 字典
+    """
+    field_ids = config.tduck.get("field_ids", {}) or {}
+    return {
+        "class": field_ids.get("class") or FIELD_CLASS_DEFAULT,
+        "name": field_ids.get("name") or FIELD_NAME_DEFAULT,
+        "content": field_ids.get("content") or FIELD_CONTENT_DEFAULT,
+    }
 
 
 def parse_questionnaire(raw_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -121,26 +138,29 @@ def parse_questionnaire(raw_data: Dict[str, Any]) -> Dict[str, Any]:
     # 数据提取
     # ========================================
 
+    # 动态读取字段映射（支持热更新，前端保存 field_ids 后立即生效）
+    field_ids = get_field_ids()
+
     # tduck Webhook 数据是扁平结构，字段直接在顶层
     # 但为了兼容 API 数据（有 originalData 嵌套），做以下处理
     form_data = raw_data
-    
+
     # 如果存在 originalData，优先使用（API 数据格式）
     if "originalData" in raw_data and isinstance(raw_data["originalData"], dict):
         form_data = raw_data["originalData"]
         logger.debug("识别为 API 数据，使用 originalData 嵌套结构")
 
     # 提取投稿内容（必须）
-    content = form_data.get(FIELD_CONTENT, "").strip()
+    content = form_data.get(field_ids["content"], "").strip()
     if not content:
         # 调试信息：打印所有可用字段
         available_fields = list(form_data.keys())
-        logger.error(f"字段 '{FIELD_CONTENT}' 未找到！可用字段：{available_fields}")
-        raise ValueError(f"投稿内容不能为空（字段 ID: {FIELD_CONTENT}，可用字段：{', '.join(available_fields)}...)")
+        logger.error(f"字段 '{field_ids['content']}' 未找到！可用字段：{available_fields}")
+        raise ValueError(f"投稿内容不能为空（字段 ID: {field_ids['content']}，可用字段：{', '.join(available_fields)}...)")
 
     # 提取班级和姓名
-    class_name = form_data.get(FIELD_CLASS, "").strip() or None
-    user_name = form_data.get(FIELD_NAME, "").strip() or None
+    class_name = form_data.get(field_ids["class"], "").strip() or None
+    user_name = form_data.get(field_ids["name"], "").strip() or None
 
     # 提取微信用户信息（安全处理，字段可能不存在或格式异常）
     # 这种设计可能并非必须，所以此处以注释的方式保留简洁版代码
@@ -216,7 +236,7 @@ def parse_from_api_response(api_data: Dict[str, Any]) -> List[Dict[str, Any]]:
     从 tduck 全量数据同步 API 解析多条记录
 
     用于批量同步历史数据，API 格式：
-    https://x.tduckcloud.com/tduck-api/sync/form/data?apiKey=xxx
+    https://demo.tduckapp.com/sync/form/data?apiKey=xxx
 
     Args:
         api_data: API 返回的 JSON 数据

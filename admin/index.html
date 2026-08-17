@@ -459,20 +459,6 @@
                         </div>
                         <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
                             <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
-                                <i class="fas fa-fire text-orange-500"></i> 配置热更新
-                            </h3>
-                            <p class="text-sm text-slate-500 mb-4">修改后端 config.json 后，无需重启服务即可热更新配置。</p>
-                            <button onclick="reloadConfig()" class="w-full px-4 py-3 bg-orange-600 text-white rounded-xl hover:bg-orange-700 transition-colors font-medium flex items-center justify-center gap-2">
-                                <i class="fas fa-sync-alt"></i> 热更新配置
-                            </button>
-                            <div id="reload-config-result" class="mt-4 hidden"></div>
-                            <div class="mt-4 text-xs text-slate-500 space-y-1">
-                                <p><strong>支持热更新：</strong> tduck.api_key, wjx.api_key, halo.api_token, tduck.field_ids, wjx.field_ids, review.*, content_filter.*</p>
-                                <p><strong>需重启：</strong> database.path, app.host/port</p>
-                            </div>
-                        </div>
-                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
-                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
                                 <i class="fas fa-random text-primary-600"></i> 表单平台选择（二选一）
                             </h3>
                             <p class="text-sm text-slate-500 mb-4">启用问卷星会自动禁用 tduck（反之亦然）。被禁用平台的 Webhook 将返回 403。切换会写入 config.json 并热更新，不触碰 api_key 等敏感配置。</p>
@@ -493,26 +479,249 @@
                             <button onclick="savePlatformSelection()" class="w-full px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium">保存并切换</button>
                             <div id="platform-switch-result" class="mt-4 hidden"></div>
                         </div>
-                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
-                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
-                                <i class="fas fa-file-alt text-cyan-600"></i> 问卷星信息填写
+
+                        <!-- 字段同步 -->
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6 lg:col-span-2">
+                            <h3 class="font-bold text-slate-800 mb-1 flex items-center gap-2">
+                                <i class="fas fa-sync-alt text-emerald-600"></i> 表单字段同步
                             </h3>
-                            <p class="text-sm text-slate-500 mb-4">填写问卷星开放平台 ApiKey 和问卷 ID，保存后直接写入 config.json 并热更新生效，无需手动改文件。</p>
+                            <p class="text-sm text-slate-500 mb-4">从当前启用平台拉取表单字段，映射到 班级/姓名/投稿内容。保存后立即生效，无需重启服务。</p>
+                            <div id="field-sync-header" class="flex items-center justify-between mb-3">
+                                <span class="text-sm font-medium text-slate-700">当前平台：<span id="field-sync-platform" class="text-primary-600">-</span></span>
+                                <button onclick="loadFieldSync()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm text-slate-700 transition-colors">
+                                    <i class="fas fa-redo-alt mr-1"></i>重新拉取
+                                </button>
+                            </div>
+                            <div id="field-sync-status" class="mb-3"></div>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div class="border border-slate-200 rounded-xl overflow-hidden">
+                                    <div class="px-4 py-2 bg-slate-50 border-b border-slate-200 text-sm font-semibold text-slate-600">表单字段</div>
+                                    <div class="max-h-64 overflow-y-auto">
+                                        <table class="w-full">
+                                            <thead class="bg-slate-50">
+                                                <tr>
+                                                    <th class="px-4 py-2 text-left text-xs font-semibold text-slate-500">字段标题</th>
+                                                    <th class="px-4 py-2 text-left text-xs font-semibold text-slate-500">字段 ID</th>
+                                                    <th class="px-4 py-2 text-left text-xs font-semibold text-slate-500">类型</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="field-sync-list" class="divide-y divide-slate-100">
+                                                <tr><td colspan="3" class="px-4 py-6 text-center text-slate-400">加载中...</td></tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                                <div>
+                                    <div class="space-y-3">
+                                        <div>
+                                            <label class="block text-sm font-medium text-slate-700 mb-1">班级字段</label>
+                                            <select id="map-class" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"></select>
+                                        </div>
+                                        <div>
+                                            <label class="block text-sm font-medium text-slate-700 mb-1">姓名字段</label>
+                                            <select id="map-name" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"></select>
+                                        </div>
+                                        <div>
+                                            <label class="block text-sm font-medium text-slate-700 mb-1">投稿内容字段</label>
+                                            <select id="map-content" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"></select>
+                                        </div>
+                                    </div>
+                                    <div class="flex items-center gap-2 mt-4">
+                                        <button onclick="autoMatchFields()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors text-sm font-medium flex items-center gap-2">
+                                            <i class="fas fa-magic"></i> 自动匹配
+                                        </button>
+                                        <button onclick="saveFieldMapping()" class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium flex items-center gap-2">
+                                            <i class="fas fa-save"></i> 保存映射
+                                        </button>
+                                    </div>
+                                    <p class="text-xs text-slate-500 mt-2">「自动匹配」按字段标题关键词猜测映射，保存前可手动调整。</p>
+                                    <div id="field-sync-result" class="mt-3 hidden"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- tduck 配置 -->
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6" id="cfg-section-tduck">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fas fa-server text-blue-600"></i> tduck 配置
+                            </h3>
+                            <div class="space-y-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">API 地址（base_url）</label>
+                                    <input type="text" id="tduck-base-url" data-config="tduck.base_url" placeholder="https://x.tduckcloud.com" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">API Key <span id="tduck-api-key-status" class="text-xs font-normal text-slate-400"></span></label>
+                                    <div class="flex gap-2">
+                                        <input type="password" id="tduck-api-key" data-config="tduck.api_key" placeholder="已配置则留空不修改" class="flex-1 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                        <button onclick="clearConfigKey('tduck.api_key')" class="px-3 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition-colors text-sm flex-shrink-0">清除</button>
+                                    </div>
+                                    <p class="text-xs text-slate-500 mt-1">留空表示不修改已配置的密钥</p>
+                                </div>
+                                <div class="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label class="flex items-center gap-2 text-sm font-medium text-slate-700 mt-1">
+                                            <input type="checkbox" id="tduck-sync-enabled" data-config="tduck.sync.enabled" class="rounded border-slate-300"> 定时同步
+                                        </label>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-slate-700 mb-1">间隔（分钟）</label>
+                                        <input type="number" min="1" id="tduck-sync-interval" data-config="tduck.sync.interval_minutes" data-config-type="int" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                    </div>
+                                </div>
+                                <button onclick="saveConfigSection('cfg-section-tduck')" class="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium">
+                                    <i class="fas fa-save mr-1"></i>保存 tduck 配置
+                                </button>
+                                <div id="cfg-section-tduck-result" class="hidden"></div>
+                            </div>
+                        </div>
+
+                        <!-- 问卷星配置 -->
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6" id="cfg-section-wjx">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fas fa-file-alt text-cyan-600"></i> 问卷星配置
+                            </h3>
                             <div class="space-y-4">
                                 <div>
                                     <label class="block text-sm font-medium text-slate-700 mb-1">问卷星 ApiKey <span id="wjx-api-key-status" class="text-xs font-normal text-slate-400"></span></label>
-                                    <input type="password" id="wjx-api-key" placeholder="已配置则留空不修改" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                    <div class="flex gap-2">
+                                        <input type="password" id="wjx-api-key" data-config="wjx.api_key" placeholder="已配置则留空不修改" class="flex-1 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                        <button onclick="clearConfigKey('wjx.api_key')" class="px-3 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition-colors text-sm flex-shrink-0">清除</button>
+                                    </div>
                                     <p class="text-xs text-slate-500 mt-1">OpenAPI 需问卷星开放平台权限（企业版或联系客服开通）；留空表示保持当前值</p>
                                 </div>
                                 <div>
                                     <label class="block text-sm font-medium text-slate-700 mb-1">问卷 ID（activity）</label>
-                                    <input type="text" id="wjx-activity" placeholder="如 5657754" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                    <input type="text" id="wjx-activity" data-config="wjx.activity" placeholder="如 5657754" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
                                     <p class="text-xs text-slate-500 mt-1">问卷星问卷链接中的数字 ID，例如 https://www.wjx.cn/vm/xxxxx.aspx</p>
                                 </div>
-                                <button onclick="saveWjxConfig()" class="w-full px-4 py-2 bg-cyan-600 text-white rounded-lg hover:bg-cyan-700 transition-colors text-sm font-medium">
+                                <div class="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label class="flex items-center gap-2 text-sm font-medium text-slate-700 mt-1">
+                                            <input type="checkbox" id="wjx-sync-enabled" data-config="wjx.sync.enabled" class="rounded border-slate-300"> 定时同步
+                                        </label>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-slate-700 mb-1">间隔（分钟）</label>
+                                        <input type="number" min="1" id="wjx-sync-interval" data-config="wjx.sync.interval_minutes" data-config-type="int" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                    </div>
+                                </div>
+                                <button onclick="saveConfigSection('cfg-section-wjx')" class="w-full px-4 py-2 bg-cyan-600 text-white rounded-lg hover:bg-cyan-700 transition-colors text-sm font-medium">
                                     <i class="fas fa-save mr-1"></i>保存问卷星配置
                                 </button>
-                                <div id="wjx-config-result" class="hidden"></div>
+                                <div id="cfg-section-wjx-result" class="hidden"></div>
+                            </div>
+                        </div>
+
+                        <!-- Halo 配置 -->
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6" id="cfg-section-halo">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fab fa-wordpress text-orange-600"></i> Halo 博客配置
+                            </h3>
+                            <div class="space-y-4">
+                                <label class="flex items-center gap-2 text-sm font-medium text-slate-700">
+                                    <input type="checkbox" id="halo-enabled" data-config="halo.enabled" class="rounded border-slate-300"> 启用 Halo 同步
+                                </label>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">API 地址（api_url）</label>
+                                    <input type="text" id="halo-api-url" data-config="halo.api_url" placeholder="https://your-halo-site.com" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">API Token <span id="halo-api-token-status" class="text-xs font-normal text-slate-400"></span></label>
+                                    <div class="flex gap-2">
+                                        <input type="password" id="halo-api-token" data-config="halo.api_token" placeholder="已配置则留空不修改" class="flex-1 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                        <button onclick="clearConfigKey('halo.api_token')" class="px-3 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition-colors text-sm flex-shrink-0">清除</button>
+                                    </div>
+                                </div>
+                                <div class="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label class="block text-sm font-medium text-slate-700 mb-1">站点名（site_name）</label>
+                                        <input type="text" id="halo-site-name" data-config="halo.site_name" placeholder="campus-blog" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-slate-700 mb-1">超时秒数（timeout）</label>
+                                        <input type="number" min="1" id="halo-timeout" data-config="halo.timeout" data-config-type="int" placeholder="30" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">默认分类（default_category）</label>
+                                    <div class="flex gap-2">
+                                        <input type="text" list="halo-category-list" id="halo-default-category" data-config="halo.default_category" placeholder="留空不设置" class="flex-1 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                        <button onclick="fetchHaloCategories()" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm text-slate-700 transition-colors flex-shrink-0" title="从 Halo 拉取分类">获取分类</button>
+                                    </div>
+                                    <datalist id="halo-category-list"></datalist>
+                                    <p class="text-xs text-slate-500 mt-1">点击「获取分类」后可下拉选择，使用分类的 name 值</p>
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">默认标签（default_tags）</label>
+                                    <div class="flex gap-2">
+                                        <input type="text" id="halo-default-tags" data-config="halo.default_tags" data-config-type="tags" placeholder="逗号分隔，如 投稿,校园墙" class="flex-1 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                        <button onclick="fetchHaloTags()" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm text-slate-700 transition-colors flex-shrink-0" title="从 Halo 拉取标签">获取标签</button>
+                                    </div>
+                                    <p class="text-xs text-slate-500 mt-1">点击「获取标签」自动填入已有标签，可编辑后保存</p>
+                                </div>
+                                <button onclick="saveConfigSection('cfg-section-halo')" class="w-full px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm font-medium">
+                                    <i class="fas fa-save mr-1"></i>保存 Halo 配置
+                                </button>
+                                <div id="cfg-section-halo-result" class="hidden"></div>
+                            </div>
+                        </div>
+
+                        <!-- 审核配置 -->
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6" id="cfg-section-review">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fas fa-shield-alt text-purple-600"></i> 审核配置
+                            </h3>
+                            <div class="space-y-4">
+                                <label class="flex items-center gap-2 text-sm font-medium text-slate-700">
+                                    <input type="checkbox" id="review-enable-ai" data-config="review.enable_ai_review" class="rounded border-slate-300"> 启用 AI 审核
+                                </label>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">AI 审核类型（ai_review_type）</label>
+                                    <input type="text" id="review-ai-type" data-config="review.ai_review_type" placeholder="openai / aliyun / 自定义" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">OpenAI API Key <span id="review-openai-key-status" class="text-xs font-normal text-slate-400"></span></label>
+                                    <div class="flex gap-2">
+                                        <input type="password" id="review-openai-key" data-config="review.openai_api_key" placeholder="已配置则留空不修改" class="flex-1 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                        <button onclick="clearConfigKey('review.openai_api_key')" class="px-3 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition-colors text-sm flex-shrink-0">清除</button>
+                                    </div>
+                                </div>
+                                <button onclick="saveConfigSection('cfg-section-review')" class="w-full px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors text-sm font-medium">
+                                    <i class="fas fa-save mr-1"></i>保存审核配置
+                                </button>
+                                <div id="cfg-section-review-result" class="hidden"></div>
+                            </div>
+                        </div>
+
+                        <!-- 内容过滤 -->
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6" id="cfg-section-filter">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fas fa-filter text-rose-600"></i> 内容过滤
+                            </h3>
+                            <div class="space-y-4">
+                                <label class="flex items-center gap-2 text-sm font-medium text-slate-700">
+                                    <input type="checkbox" id="filter-replace-mode" data-config="content_filter.replace_mode" class="rounded border-slate-300"> 替换模式（replace_mode）
+                                </label>
+                                <p class="text-xs text-slate-500">开启：敏感词以 *** 替换后放行；关闭（拒绝模式）：命中敏感词的投稿直接拦截。</p>
+                                <button onclick="saveConfigSection('cfg-section-filter')" class="w-full px-4 py-2 bg-rose-600 text-white rounded-lg hover:bg-rose-700 transition-colors text-sm font-medium">
+                                    <i class="fas fa-save mr-1"></i>保存过滤配置
+                                </button>
+                                <div id="cfg-section-filter-result" class="hidden"></div>
+                            </div>
+                        </div>
+
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fas fa-fire text-orange-500"></i> 配置热更新
+                            </h3>
+                            <p class="text-sm text-slate-500 mb-4">修改后端 config.json 后，无需重启服务即可热更新配置。</p>
+                            <button onclick="reloadConfig()" class="w-full px-4 py-3 bg-orange-600 text-white rounded-xl hover:bg-orange-700 transition-colors font-medium flex items-center justify-center gap-2">
+                                <i class="fas fa-sync-alt"></i> 热更新配置
+                            </button>
+                            <div id="reload-config-result" class="mt-4 hidden"></div>
+                            <div class="mt-4 text-xs text-slate-500 space-y-1">
+                                <p><strong>需重启：</strong> database.path, app.host/port</p>
                             </div>
                         </div>
                         <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6 lg:col-span-2">
@@ -1048,43 +1257,203 @@
                 pre.textContent = '加载失败: ' + e.message;
             }
             initConfigPlatformCard();
-            initWjxConfigCard();
+            initConfigSections();
+            loadFieldSync();
         }
 
-        // 配置页：问卷星信息填写
-        function initWjxConfigCard() {
+        // 配置页：data-config 键 → /api/config/info 取值（敏感键不取值，仅用 has_* 状态徽标展示）
+        const INFO_GETTERS = {
+            'tduck.base_url': d => d.tduck?.base_url || '',
+            'tduck.sync.enabled': d => !!d.tduck?.sync_enabled,
+            'tduck.sync.interval_minutes': d => d.tduck?.sync_interval ?? 5,
+            'wjx.activity': d => d.wjx?.activity || '',
+            'wjx.sync.enabled': d => !!d.wjx?.sync_enabled,
+            'wjx.sync.interval_minutes': d => d.wjx?.sync_interval ?? 5,
+            'halo.enabled': d => !!d.halo?.enabled,
+            'halo.api_url': d => d.halo?.api_url || '',
+            'halo.site_name': d => d.halo?.site_name || '',
+            'halo.timeout': d => d.halo?.timeout ?? 30,
+            'halo.default_category': d => d.halo?.default_category || '',
+            'halo.default_tags': d => (d.halo?.default_tags || []).join(', '),
+            'review.enable_ai_review': d => !!d.review?.enable_ai_review,
+            'review.ai_review_type': d => d.review?.ai_review_type || '',
+            'content_filter.replace_mode': d => !!d.content_filter?.replace_mode,
+        };
+
+        function setSecretStatus(elId, has) {
+            const el = document.getElementById(elId);
+            if (!el) return;
+            el.textContent = has ? '✓ 已配置' : '未配置';
+            el.classList.toggle('text-emerald-500', !!has);
+            el.classList.toggle('text-slate-400', !has);
+        }
+
+        function initConfigSections() {
             if (!platformConfig) return;
-            document.getElementById('wjx-activity').value = platformConfig?.wjx?.activity || '';
-            const statusEl = document.getElementById('wjx-api-key-status');
-            statusEl.textContent = platformConfig?.wjx?.has_api_key ? '✓ 已配置' : '未配置';
-            statusEl.classList.toggle('text-emerald-500', !!platformConfig?.wjx?.has_api_key);
-            statusEl.classList.toggle('text-slate-400', !platformConfig?.wjx?.has_api_key);
+            document.querySelectorAll('[data-config]').forEach(el => {
+                const getter = INFO_GETTERS[el.dataset.config];
+                if (!getter) return;
+                const value = getter(platformConfig);
+                if (el.type === 'checkbox') el.checked = !!value;
+                else el.value = value ?? '';
+            });
+            setSecretStatus('tduck-api-key-status', platformConfig.tduck?.has_api_key);
+            setSecretStatus('wjx-api-key-status', platformConfig.wjx?.has_api_key);
+            setSecretStatus('halo-api-token-status', platformConfig.halo?.has_api_token);
+            setSecretStatus('review-openai-key-status', platformConfig.review?.has_openai_api_key);
         }
 
-        async function saveWjxConfig() {
-            try {
-                const body = {};
-                const apiKey = document.getElementById('wjx-api-key').value.trim();
-                const activity = document.getElementById('wjx-activity').value.trim();
-                // 留空表示不修改
-                if (apiKey) body.api_key = apiKey;
-                if (activity) body.activity = activity;
-                if (Object.keys(body).length === 0) {
-                    showToast('请至少填写一项', 'error');
-                    return;
+        // 统一保存：收集分区内所有 [data-config] 输入 → POST /api/config/update
+        async function saveConfigSection(sectionId) {
+            const section = document.getElementById(sectionId);
+            if (!section) return;
+            const body = {};
+            section.querySelectorAll('[data-config]').forEach(el => {
+                const key = el.dataset.config;
+                let value;
+                if (el.type === 'checkbox') value = el.checked;
+                else if (el.dataset.configType === 'int') {
+                    if (el.value === '') return;  // 留空不提交
+                    value = parseInt(el.value, 10);
                 }
-                const res = await apiPost('/api/config/wjx', body);
-                const div = document.getElementById('wjx-config-result');
-                div.classList.remove('hidden');
-                div.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">${JSON.stringify(res, null, 2)}</div>`;
-                document.getElementById('wjx-api-key').value = '';
+                else if (el.dataset.configType === 'tags') value = el.value.split(',').map(s => s.trim()).filter(Boolean);
+                else value = el.value.trim();
+                // 密钥输入框留空 = 不修改
+                if (el.type === 'password' && value === '') return;
+                body[key] = value;
+            });
+            if (Object.keys(body).length === 0) {
+                showToast('没有需要保存的修改', 'error');
+                return;
+            }
+            try {
+                const res = await apiPost('/api/config/update', body);
+                const resultDiv = document.getElementById(sectionId + '-result');
+                if (resultDiv) {
+                    resultDiv.classList.remove('hidden');
+                    resultDiv.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">已保存：${escapeHtml((res.updated || []).join(', '))}</div>`;
+                }
+                section.querySelectorAll('input[type="password"]').forEach(inp => inp.value = '');
                 await loadPlatformConfig();
-                initWjxConfigCard();
+                initConfigSections();
                 loadBackendConfig();
                 checkApiStatus();
-                showToast('问卷星配置已保存并生效');
+                showToast('配置已保存并生效');
             } catch (e) {
                 showToast('保存失败: ' + e.message, 'error');
+            }
+        }
+
+        async function clearConfigKey(key) {
+            try {
+                await apiPost('/api/config/update', { [key]: '' });
+                showToast(`已清除 ${key}`);
+                await loadPlatformConfig();
+                initConfigSections();
+                loadBackendConfig();
+                checkApiStatus();
+            } catch (e) {
+                showToast('清除失败: ' + e.message, 'error');
+            }
+        }
+
+        // 配置页：表单字段同步
+        let fieldSyncData = null;
+
+        async function loadFieldSync() {
+            const platform = getCurrentPlatform();
+            document.getElementById('field-sync-platform').textContent = platform === 'wjx' ? '问卷星' : 'tduck';
+            const statusEl = document.getElementById('field-sync-status');
+            statusEl.innerHTML = '';
+            try {
+                const data = await apiGet('/api/config/fields?platform=' + platform);
+                if (data.status !== 'success') {
+                    statusEl.innerHTML = `<div class="p-3 bg-amber-50 text-amber-700 rounded-lg text-sm">拉取字段失败：${escapeHtml(data.message || '未知错误')}</div>`;
+                    document.getElementById('field-sync-list').innerHTML = '<tr><td colspan="3" class="px-4 py-6 text-center text-slate-400">无可用字段</td></tr>';
+                    return;
+                }
+                fieldSyncData = data;
+                renderFieldList(data.fields);
+                renderMappingSelects(data.mapping, data.fields);
+            } catch (e) {
+                statusEl.innerHTML = `<div class="p-3 bg-red-50 text-red-700 rounded-lg text-sm">加载失败：${escapeHtml(e.message)}</div>`;
+            }
+        }
+
+        function renderFieldList(fields) {
+            const tbody = document.getElementById('field-sync-list');
+            if (!fields || fields.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="3" class="px-4 py-6 text-center text-slate-400">没有可用的回答字段</td></tr>';
+                return;
+            }
+            tbody.innerHTML = fields.map(f => `<tr>
+                <td class="px-4 py-2 text-sm text-slate-700">${escapeHtml(f.label)}</td>
+                <td class="px-4 py-2 text-sm font-mono text-slate-500">${escapeHtml(f.value)}</td>
+                <td class="px-4 py-2 text-sm text-slate-400">${escapeHtml(f.type || '')}</td>
+            </tr>`).join('');
+        }
+
+        function renderMappingSelects(mapping, fields) {
+            [['class', 'map-class'], ['name', 'map-name'], ['content', 'map-content']].forEach(([role, elId]) => {
+                const select = document.getElementById(elId);
+                if (!select) return;
+                const current = mapping?.[role] || '';
+                select.innerHTML = '<option value="">— 不映射 —</option>' + fields.map(f => {
+                    const sel = f.value === current ? ' selected' : '';
+                    return `<option value="${escapeHtml(f.value)}"${sel}>${escapeHtml(f.label)}（${escapeHtml(f.value)}）</option>`;
+                }).join('');
+            });
+        }
+
+        function autoMatchFields() {
+            if (!fieldSyncData?.suggested) return;
+            [['class', 'map-class'], ['name', 'map-name'], ['content', 'map-content']].forEach(([role, elId]) => {
+                const select = document.getElementById(elId);
+                if (select && fieldSyncData.suggested[role]) select.value = fieldSyncData.suggested[role];
+            });
+            showToast('已应用自动匹配，可手动调整后保存');
+        }
+
+        async function saveFieldMapping() {
+            const platform = getCurrentPlatform();
+            const body = {};
+            [['class', 'map-class'], ['name', 'map-name'], ['content', 'map-content']].forEach(([role, elId]) => {
+                body[`${platform}.field_ids.${role}`] = document.getElementById(elId).value;
+            });
+            try {
+                const res = await apiPost('/api/config/update', body);
+                const div = document.getElementById('field-sync-result');
+                div.classList.remove('hidden');
+                div.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">映射已保存并生效：${escapeHtml((res.updated || []).join(', '))}</div>`;
+                showToast('字段映射已保存');
+                loadBackendConfig();
+            } catch (e) {
+                showToast('保存失败: ' + e.message, 'error');
+            }
+        }
+
+        // 配置页：Halo 分类/标签辅助
+        async function fetchHaloCategories() {
+            try {
+                const res = await apiGet('/test/halo/categories');
+                const cats = res.categories || [];
+                document.getElementById('halo-category-list').innerHTML = cats.map(c =>
+                    `<option value="${escapeHtml(c.name || '')}">${escapeHtml(c.displayName || c.name || '')}</option>`
+                ).join('');
+                showToast(`已获取 ${cats.length} 个分类，填入的是 name 值`);
+            } catch (e) {
+                showToast('获取分类失败: ' + e.message, 'error');
+            }
+        }
+
+        async function fetchHaloTags() {
+            try {
+                const res = await apiGet('/test/halo/tags');
+                const tags = res.tags || [];
+                document.getElementById('halo-default-tags').value = tags.map(t => t.name).filter(Boolean).join(', ');
+                showToast(`已获取 ${tags.length} 个标签，填入的是 name 值`);
+            } catch (e) {
+                showToast('获取标签失败: ' + e.message, 'error');
             }
         }
 

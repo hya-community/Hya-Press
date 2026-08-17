@@ -176,6 +176,60 @@ def sync_wjx_data():
         logger.error(f"定时同步失败: {e}", exc_info=True)
 
 
+# 注意: tduck 默认启用（向后兼容），问卷星默认禁用（需要显式开启 wjx.enabled）
+SOURCES = [
+    ("tduck", sync_tduck_data, True),
+    ("wjx", sync_wjx_data, False),
+]
+
+
+def _apply_job_config(source_name: str, job_func, default_enabled: bool) -> bool:
+    """
+    按当前配置注册/更新单个平台的定时任务
+
+    任务已存在时按新间隔重排，配置禁用时移除任务。
+
+    Args:
+        source_name: 平台名（tduck/wjx），决定读取的配置段
+        job_func: 同步函数
+        default_enabled: 平台未配置 sync.enabled 时的默认值
+
+    Returns:
+        是否注册了任务
+    """
+    from src.config import config
+
+    sync_config = config.get(source_name, {}).get("sync", {})
+    job_id = f"sync_{source_name}_data"
+
+    if not sync_config.get("enabled", default_enabled):
+        existing = scheduler.get_job(job_id)
+        if existing:
+            scheduler.remove_job(job_id)
+            logger.info(f"{source_name} 定时同步已禁用，移除任务")
+        else:
+            logger.debug(f"{source_name} 定时同步已禁用")
+        return False
+
+    interval = int(sync_config.get("interval_minutes", 5) or 5)
+    trigger = IntervalTrigger(minutes=interval)
+
+    if scheduler.get_job(job_id):
+        scheduler.reschedule_job(job_id, trigger=trigger)
+        logger.info(f"{source_name} 定时同步已更新，间隔: {interval} 分钟")
+    else:
+        scheduler.add_job(
+            job_func,
+            trigger=trigger,
+            id=job_id,
+            name=f"同步 {source_name} 数据",
+            replace_existing=True,
+            max_instances=1,
+        )
+        logger.info(f"{source_name} 定时同步已启动，间隔: {interval} 分钟")
+    return True
+
+
 def start_scheduler():
     """
     启动定时任务调度器
@@ -184,42 +238,33 @@ def start_scheduler():
     - tduck: 读 config.tduck.sync（interval_minutes 为同步间隔）
     - 问卷星: 读 config.wjx.sync
     """
-    from src.config import config
-
     jobs_added = False
 
-    # 注意: tduck 默认启用（向后兼容），问卷星默认禁用（需要显式开启 wjx.enabled）
-    sources = [
-        ("tduck", sync_tduck_data, True),
-        ("wjx", sync_wjx_data, False),
-    ]
-
-    for source_name, job_func, default_enabled in sources:
-        sync_config = config.get(source_name, {}).get("sync", {})
-
-        if not sync_config.get("enabled", default_enabled):
-            logger.info(f"{source_name} 定时同步已禁用")
-            continue
-
-        interval = sync_config.get("interval_minutes", 5)
-
-        scheduler.add_job(
-            job_func,
-            trigger=IntervalTrigger(minutes=interval),
-            id=f"sync_{source_name}_data",
-            name=f"同步 {source_name} 数据",
-            replace_existing=True,
-            max_instances=1,
-        )
-
-        jobs_added = True
-        logger.info(f"{source_name} 定时同步已启动，间隔: {interval} 分钟")
+    for source_name, job_func, default_enabled in SOURCES:
+        if _apply_job_config(source_name, job_func, default_enabled):
+            jobs_added = True
 
     if not jobs_added:
         logger.info("没有启用的定时同步任务")
         return
 
     scheduler.start()
+
+
+def reschedule_jobs():
+    """
+    按当前配置重排定时任务（配置热更新后调用）
+
+    前端修改定时同步的 enabled / interval_minutes 并保存后，
+    无需重启服务即可让新配置生效；调度器未运行时为 no-op
+    （下次 start_scheduler() 自然读取最新配置）。
+    """
+    if not scheduler.running:
+        logger.debug("调度器未运行，跳过任务重排")
+        return
+
+    for source_name, job_func, default_enabled in SOURCES:
+        _apply_job_config(source_name, job_func, default_enabled)
 
 
 def stop_scheduler():

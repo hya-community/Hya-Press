@@ -65,12 +65,29 @@ def _safe_str(value: Any) -> str | None:
 # 问卷星字段映射配置
 # ========================================
 
-# 从配置文件读取题目编号（优先），如果没有配置则使用默认值
+# 默认题目编号（config.json 未配置 wjx.field_ids 时的兜底值）
 # 问卷星推送数据的题目标识为 q1, q2, ...（按题目顺序编号）
-wjx_field_ids = config.wjx.get("field_ids", {})
-FIELD_CLASS = wjx_field_ids.get("class", "q1")        # 班级字段 ID
-FIELD_NAME = wjx_field_ids.get("name", "q2")          # 姓名字段 ID
-FIELD_CONTENT = wjx_field_ids.get("content", "q3")    # 投稿内容字段 ID
+FIELD_CLASS_DEFAULT = "q1"        # 班级字段 ID
+FIELD_NAME_DEFAULT = "q2"         # 姓名字段 ID
+FIELD_CONTENT_DEFAULT = "q3"      # 投稿内容字段 ID
+
+
+def get_field_ids() -> Dict[str, str]:
+    """
+    动态读取问卷星字段映射配置
+
+    每次解析时从 config 读取，保证前端保存 field_ids 后热更新立即生效
+    （无需重启服务）。配置缺失或值为 null 时回退到默认值。
+
+    Returns:
+        {"class": ..., "name": ..., "content": ...} 题目编号字典
+    """
+    field_ids = config.wjx.get("field_ids", {}) or {}
+    return {
+        "class": field_ids.get("class") or FIELD_CLASS_DEFAULT,
+        "name": field_ids.get("name") or FIELD_NAME_DEFAULT,
+        "content": field_ids.get("content") or FIELD_CONTENT_DEFAULT,
+    }
 
 
 def parse_wjx_push(raw_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -121,17 +138,20 @@ def parse_wjx_push(raw_data: Dict[str, Any]) -> Dict[str, Any]:
     # 数据提取
     # ========================================
 
+    # 动态读取字段映射（支持热更新，前端保存 field_ids 后立即生效）
+    field_ids = get_field_ids()
+
     # 提取投稿内容（必须）
-    content = _safe_str(raw_data.get(FIELD_CONTENT))
+    content = _safe_str(raw_data.get(field_ids["content"]))
     if not content:
         # 调试信息：打印所有可用字段
         available_fields = list(raw_data.keys())
-        logger.error(f"字段 '{FIELD_CONTENT}' 未找到！可用字段：{available_fields}")
-        raise ValueError(f"投稿内容不能为空（题目 ID: {FIELD_CONTENT}，可用字段：{', '.join(available_fields)}...)")
+        logger.error(f"字段 '{field_ids['content']}' 未找到！可用字段：{available_fields}")
+        raise ValueError(f"投稿内容不能为空（题目 ID: {field_ids['content']}，可用字段：{', '.join(available_fields)}...)")
 
     # 提取班级和姓名
-    class_name = _safe_str(raw_data.get(FIELD_CLASS))
-    user_name = _safe_str(raw_data.get(FIELD_NAME))
+    class_name = _safe_str(raw_data.get(field_ids["class"]))
+    user_name = _safe_str(raw_data.get(field_ids["name"]))
 
     # 提取提交信息
     submit_time = _safe_str(raw_data.get("submittime"))
@@ -229,6 +249,7 @@ def parse_wjx_records(records: Any) -> List[Dict[str, Any]]:
 
 if __name__ == "__main__":
     # 使用模拟数据推送测试
+    field_ids = get_field_ids()
     mock_push_data = {
         "activity": "5657754",
         "name": "校园墙投稿问卷",
@@ -237,9 +258,9 @@ if __name__ == "__main__":
         "joinid": "101812480275",
         "totalvalue": "15",
         "sign": "",
-        FIELD_CLASS: "高一十三班",
-        FIELD_NAME: "小明",
-        FIELD_CONTENT: "我喜欢小红",
+        field_ids["class"]: "高一十三班",
+        field_ids["name"]: "小明",
+        field_ids["content"]: "我喜欢小红",
     }
 
     print("=" * 60)

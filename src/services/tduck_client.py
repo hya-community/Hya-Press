@@ -2,9 +2,12 @@
 Tduck 表单 API 客户端
 
 封装与 tduck 表单系统的交互，包括：
-- 字段同步 API: /tduck-api/sync/form/fields
-- 全量数据同步 API: /tduck-api/sync/form/data
+- 字段同步 API: /sync/form/fields
+- 全量数据同步 API: /sync/form/data
 - Webhook 数据验证
+
+注意：demo.tduckapp.com 全站有反诈骗拦截（未带 confirmed cookie 的请求
+一律 302 到 /confirm 提示页），客户端会在请求前自动携带/刷新该 cookie。
 
 支持热更新（无需重启服务）：
 - 所有配置项使用 @property 动态获取
@@ -22,6 +25,8 @@ Tduck 表单 API 客户端
 """
 
 import logging
+import time
+from urllib.parse import urlparse
 import requests
 from typing import Dict, Any, List, Optional
 from src.config import config
@@ -40,6 +45,9 @@ class TduckClient:
     def __init__(self):
         """初始化 tduck 客户端（不缓存配置）"""
         self.logger = logging.getLogger(__name__)
+        # 复用 Session 以携带反诈骗拦截 cookie（confirmed=true）
+        self._session = requests.Session()
+        self._cookie_refresh_at = 0.0
 
     @property
     def base_url(self) -> str:
@@ -55,6 +63,30 @@ class TduckClient:
     def timeout(self) -> int:
         """获取 timeout（每次从 config 读取）"""
         return config.tduck.get("timeout", 30)
+
+    # demo.tduckapp.com 的反诈骗拦截 cookie，有效期 1 天（页面 JS 设置 max-age=86400）
+    _COOKIE_NAME = "confirmed"
+    # 预留 1 小时余量，避免服务端先过期导致请求被 302 拦截
+    _COOKIE_MAX_AGE = 23 * 3600
+
+    def _ensure_cookie(self) -> None:
+        """
+        确保 Session 携带反诈骗拦截 cookie。
+
+        demo.tduckapp.com 对未确认的请求一律 302 到 /confirm 提示页，
+        需携带 cookie confirmed=true（有效期 1 天）才能访问 API。
+        cookie 由页面 JS 设置、不会通过 Set-Cookie 下发，因此由客户端自行设置，
+        并按有效期定期刷新（每 23 小时重新设置一次）。
+        """
+        if time.time() < self._cookie_refresh_at:
+            return
+        host = urlparse(self.base_url).netloc
+        self._session.cookies.set(
+            self._COOKIE_NAME, "true",
+            domain=host, path="/"
+        )
+        self._cookie_refresh_at = time.time() + self._COOKIE_MAX_AGE
+        self.logger.debug(f"已设置 tduck 反诈骗拦截 cookie（domain={host}）")
 
     def _make_request(
         self,
@@ -73,6 +105,7 @@ class TduckClient:
 
         Raises:
             requests.RequestException: 请求失败时抛出异常
+            ValueError: 响应非 JSON（如被反诈骗拦截重定向到 HTML 提示页）
         """
         url = f"{self.base_url}{endpoint}"
 
@@ -84,12 +117,24 @@ class TduckClient:
         self.logger.debug(f"请求 tduck API: GET {url}")
 
         try:
-            response = requests.get(
+            self._ensure_cookie()
+            response = self._session.get(
                 url=url,
                 params=params,
                 timeout=self.timeout
             )
             response.raise_for_status()
+            # 防止被拦截/重定向到 HTML 提示页时误报「JSON 解析失败」
+            content_type = response.headers.get("Content-Type", "")
+            if "application/json" not in content_type:
+                self.logger.error(
+                    f"tduck API 返回非 JSON 响应: status={response.status_code} "
+                    f"content-type={content_type} url={response.url}"
+                )
+                raise ValueError(
+                    f"tduck API 返回非 JSON 响应 (status={response.status_code}, "
+                    f"content-type={content_type}, url={response.url})"
+                )
             return response.json()
         except requests.RequestException as e:
             self.logger.error(f"请求 tduck API 失败: {e}", exc_info=True)
@@ -99,7 +144,7 @@ class TduckClient:
         """
         获取表单字段定义
 
-        API: GET /tduck-api/sync/form/fields?apiKey=xxx
+        API: GET /sync/form/fields?apiKey=xxx
 
         Returns:
             字段定义列表，每个字段包含 value, label, type 等属性
@@ -113,7 +158,7 @@ class TduckClient:
         """
         self.logger.info("获取 tduck 表单字段定义...")
 
-        response = self._make_request("/tduck-api/sync/form/fields")
+        response = self._make_request("/sync/form/fields")
 
         if response.get("code") != 200:
             raise ValueError(f"获取字段失败: {response.get('msg')}")
@@ -122,26 +167,49 @@ class TduckClient:
         self.logger.info(f"成功获取 {len(fields)} 个字段定义")
         return fields
 
-    def get_form_data(self) -> Dict[str, Any]:
+    def get_form_data(
+        self,
+        page: int = 1,
+        size: Optional[int] = None,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None
+    ) -> Dict[str, Any]:
         """
-        获取表单提交数据（全量）
+        获取表单提交数据
 
-        API: GET /tduck-api/sync/form/data?apiKey=xxx
+        API: GET /sync/form/data?apiKey=xxx&page=1&size=1000
 
-        注意：tduck API 不支持分页参数，只能获取全量数据
+        CE 同步接口支持 page/size 分页（MyBatis-Plus 分页参数）。
+
+        Args:
+            page: 页码，从 1 开始
+            size: 每页条数，不传则使用服务端默认值（10）
+            start_time: 开始时间（如 "2026-01-01"），CE 接口对时间过滤的支持有限，
+                        传了也可能不生效，仅透传
+            end_time: 结束时间，同上
 
         Returns:
-            包含 records, total 等字段的数据字典
+            包含 records, total, size, current 等字段的数据字典
 
         Example:
             {
                 "records": [...],
-                "total": 100
+                "total": 100,
+                "size": 10,
+                "current": 1
             }
         """
-        self.logger.info("获取 tduck 表单全量数据...")
+        params: Dict[str, Any] = {"page": page}
+        if size is not None:
+            params["size"] = size
+        if start_time:
+            params["startTime"] = start_time
+        if end_time:
+            params["endTime"] = end_time
 
-        response = self._make_request("/tduck-api/sync/form/data")
+        self.logger.info(f"获取 tduck 表单数据 (page={page}, size={size or '默认'})...")
+
+        response = self._make_request("/sync/form/data", params=params)
 
         if response.get("code") != 200:
             raise ValueError(f"获取数据失败: {response.get('msg')}")
@@ -150,7 +218,7 @@ class TduckClient:
         records = data.get("records", [])
         total = data.get("total", len(records))
 
-        self.logger.info(f"成功获取 {len(records)} 条记录")
+        self.logger.info(f"成功获取 {len(records)} 条记录 (共 {total} 条)")
         return data
 
     def get_all_form_data(self) -> List[Dict[str, Any]]:
