@@ -14,7 +14,7 @@
 支持热更新（无需重启服务）：
 - 调用 Config.reload() 方法重新加载配置
 - 通过 API 接口 POST /api/config/reload 触发热更新
-- 支持热更新的配置项：tduck.api_key, wjx.api_key, halo.api_token, tduck.field_ids, wjx.field_ids, review.*, content_filter.*
+- 支持热更新的配置项：tduck.api_key, wjx.api_key, halo.api_token, tduck.field_ids, wjx.field_ids, review.*, content_filter.*, attachment.*
 - 不支持热更新（需重启）：database.path, app.host, app.port
 
 使用方法：
@@ -186,9 +186,19 @@ class Config:
         return self._config_data.get("wjx", {})
 
     @property
+    def tally(self) -> Dict[str, Any]:
+        """获取 Tally (tally.so) 配置"""
+        return self._config_data.get("tally", {})
+
+    @property
     def content_filter(self) -> Dict[str, Any]:
         """获取内容过滤配置"""
         return self._config_data.get("content_filter", {})
+
+    @property
+    def attachment(self) -> Dict[str, Any]:
+        """获取附件下载配置（enabled/save_dir/max_size_mb/timeout）"""
+        return self._config_data.get("attachment", {})
 
     @classmethod
     def reset(cls):

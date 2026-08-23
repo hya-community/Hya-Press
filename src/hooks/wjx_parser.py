@@ -15,6 +15,8 @@
     "submit_address": "提交地点",
     "submit_time": "提交时间",
     "tags": ["标签1", "标签2"],
+    "category": "投稿栏目（如 表白墙/失物招领）",
+    "attachments": ["附件URL或原始值列表"],
     "source": "wjx",
     "wjx_activity": "问卷ID",
     "wjx_joinid": "答卷编号"
@@ -87,6 +89,9 @@ def get_field_ids() -> Dict[str, str]:
         "class": field_ids.get("class") or FIELD_CLASS_DEFAULT,
         "name": field_ids.get("name") or FIELD_NAME_DEFAULT,
         "content": field_ids.get("content") or FIELD_CONTENT_DEFAULT,
+        # 栏目/附件可选：空串或未配置时归一化为 None，解析器跳过提取
+        "category": field_ids.get("category") or None,
+        "attachment": field_ids.get("attachment") or None,
     }
 
 
@@ -153,6 +158,20 @@ def parse_wjx_push(raw_data: Dict[str, Any]) -> Dict[str, Any]:
     class_name = _safe_str(raw_data.get(field_ids["class"]))
     user_name = _safe_str(raw_data.get(field_ids["name"]))
 
+    # 提取投稿栏目（可选，问卷中"投稿栏目"题，如 表白墙/失物招领）
+    category = None
+    if field_ids.get("category"):
+        category = _safe_str(raw_data.get(field_ids["category"]))
+
+    # 提取附件（可选，问卷中"附件上传"题，保留原始值交给下载服务处理）
+    attachments = []
+    if field_ids.get("attachment"):
+        raw_att = raw_data.get(field_ids["attachment"])
+        if isinstance(raw_att, str):
+            raw_att = raw_att.strip()
+        if raw_att not in (None, ""):
+            attachments = raw_att if isinstance(raw_att, list) else [raw_att]
+
     # 提取提交信息
     submit_time = _safe_str(raw_data.get("submittime"))
 
@@ -170,10 +189,16 @@ def parse_wjx_push(raw_data: Dict[str, Any]) -> Dict[str, Any]:
     else:
         title = f"投稿-{joinid or submit_time or '未知'}"
 
+    # 栏目前缀：标题变为「【栏目】班级-姓名投稿」
+    if category:
+        title = f"【{category}】{title}"
+
     # 提取标签（可选，可以根据班级自动分类）
     tags = []
     if class_name:
         tags.append(class_name)
+    if category:
+        tags.append(category)
 
     # ========================================
     # 返回结构化数据
@@ -190,6 +215,8 @@ def parse_wjx_push(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         "submit_address": None,
         "submit_time": submit_time,
         "tags": tags,
+        "category": category,
+        "attachments": attachments,
         "source": "wjx",
         "wjx_activity": activity,
         "wjx_joinid": joinid,
@@ -275,6 +302,8 @@ if __name__ == "__main__":
     print(f"  姓名: {result['user_name']}")
     print(f"  提交时间: {result['submit_time']}")
     print(f"  标签: {result['tags']}")
+    print(f"  栏目: {result['category']}")
+    print(f"  附件: {result['attachments']}")
     print(f"  来源: {result['source']}")
     print(f"  问卷ID: {result['wjx_activity']}")
     print(f"  答卷编号: {result['wjx_joinid']}")

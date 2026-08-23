@@ -1,12 +1,13 @@
 """
 定时同步模块
 
-定期从表单平台 API（tduck / 问卷星）获取数据并同步到数据库。
+定期从表单平台 API（tduck / 问卷星 / Tally）获取数据并同步到数据库。
 用于替代 Webhook 推送方式。
 
 每个启用了定时同步的表单平台会注册一个独立任务：
 - tduck: 读 config.tduck.sync
 - 问卷星 (wjx): 读 config.wjx.sync
+- Tally: 读 config.tally.sync
 """
 
 import logging
@@ -70,7 +71,8 @@ def sync_tduck_data():
 
                 filtered_data = filtered_result["data"]
 
-                post = Post.from_parsed(filtered_data)
+                from src.services.attachment_downloader import prepare_post
+                post = prepare_post(filtered_data)
                 session.add(post)
                 session.commit()
 
@@ -155,7 +157,8 @@ def sync_wjx_data():
 
                 filtered_data = filtered_result["data"]
 
-                post = Post.from_parsed(filtered_data)
+                from src.services.attachment_downloader import prepare_post
+                post = prepare_post(filtered_data)
                 session.add(post)
                 session.commit()
 
@@ -176,10 +179,97 @@ def sync_wjx_data():
         logger.error(f"定时同步失败: {e}", exc_info=True)
 
 
-# 注意: tduck 默认启用（向后兼容），问卷星默认禁用（需要显式开启 wjx.enabled）
+def sync_tally_data():
+    """
+    从 Tally API 同步数据到数据库
+
+    这个函数会被定时调用，获取最新的答卷数据并存入数据库。
+
+    去重规则：按答卷编号（tally_response_id）去重。
+    """
+    from src.config import config
+    from src.database import get_session
+    from src.models import Post
+    from src.services.tally_client import TallyClient
+    from src.hooks.tally_parser import parse_tally_push
+    from src.hooks.content_filter import filter_content
+
+    tally_config = config.tally
+    if not tally_config.get("enabled", False):
+        logger.debug("Tally 同步已禁用，跳过")
+        return
+
+    logger.info("开始定时同步 Tally 数据...")
+
+    try:
+        tally_client = TallyClient()
+        records = tally_client.get_responses()
+
+        if not records:
+            logger.info("没有获取到新数据")
+            return
+
+        session = get_session()
+        success_count = 0
+        skip_count = 0
+        error_count = 0
+
+        for record in records:
+            try:
+                parsed_data = parse_tally_push(record)
+                response_id = parsed_data.get("tally_response_id")
+
+                if response_id:
+                    existing = session.query(Post).filter(
+                        Post.tally_response_id == response_id
+                    ).first()
+                else:
+                    # 答卷编号缺失时按（表单ID + 提交时间 + 内容）组合去重
+                    existing = session.query(Post).filter(
+                        Post.tally_form_id == parsed_data.get("tally_form_id"),
+                        Post.submit_time == parsed_data.get("submit_time"),
+                        Post.content == parsed_data.get("content"),
+                    ).first()
+
+                if existing:
+                    skip_count += 1
+                    continue
+
+                filtered_result = filter_content(parsed_data)
+                if not filtered_result["passed"]:
+                    logger.warning(f"答卷 {response_id or '（无编号）'} 未通过敏感词过滤，跳过")
+                    skip_count += 1
+                    continue
+
+                filtered_data = filtered_result["data"]
+
+                from src.services.attachment_downloader import prepare_post
+                post = prepare_post(filtered_data)
+                session.add(post)
+                session.commit()
+
+                success_count += 1
+                logger.debug(f"同步答卷 {response_id or '（无编号）'}: {filtered_data['title']}")
+
+            except ValueError as e:
+                logger.warning(f"跳过无效答卷 {record.get('responseId')}: {e}")
+                skip_count += 1
+
+            except Exception as e:
+                logger.error(f"同步答卷 {record.get('responseId')} 失败: {e}")
+                error_count += 1
+
+        logger.info(f"定时同步完成 - 成功: {success_count}, 跳过: {skip_count}, 失败: {error_count}")
+
+    except Exception as e:
+        logger.error(f"定时同步失败: {e}", exc_info=True)
+
+
+# 注意: tduck 默认启用（向后兼容），问卷星/Tally 默认禁用（需要显式开启 enabled）
 SOURCES = [
     ("tduck", sync_tduck_data, True),
     ("wjx", sync_wjx_data, False),
+    ("tally", sync_tally_data, False),
 ]
 
 
@@ -237,6 +327,7 @@ def start_scheduler():
     为每个启用了定时同步的表单平台注册独立任务：
     - tduck: 读 config.tduck.sync（interval_minutes 为同步间隔）
     - 问卷星: 读 config.wjx.sync
+    - Tally: 读 config.tally.sync
     """
     jobs_added = False
 

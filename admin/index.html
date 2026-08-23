@@ -89,6 +89,7 @@
                         <p class="text-xs text-slate-400 truncate" id="api-status">API: 检测中...</p>
                     </div>
                 </div>
+                <p class="text-xs text-slate-500 text-center mt-3 border-t border-slate-800 pt-2">校园墙同步服务 v1.0.2</p>
             </div>
         </aside>
 
@@ -213,6 +214,15 @@
                                 <div class="flex items-center justify-between py-2">
                                     <div class="flex items-center gap-3">
                                         <div class="w-8 h-8 bg-slate-100 rounded-lg flex items-center justify-center">
+                                            <i class="fas fa-list-check text-slate-600 text-sm"></i>
+                                        </div>
+                                        <span class="text-sm text-slate-700">Tally API</span>
+                                    </div>
+                                    <span id="tally-status" class="text-sm font-medium">检测中</span>
+                                </div>
+                                <div class="flex items-center justify-between py-2">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-8 h-8 bg-slate-100 rounded-lg flex items-center justify-center">
                                             <i class="fab fa-wordpress text-slate-600 text-sm"></i>
                                         </div>
                                         <span class="text-sm text-slate-700">Halo 博客</span>
@@ -295,10 +305,11 @@
                             <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
                                 <i class="fas fa-download text-emerald-600"></i> 从表单平台同步
                             </h3>
-                            <p class="text-sm text-slate-500 mb-6">手动从所选表单平台（tduck / 问卷星）拉取最新数据并存入数据库。</p>
+                            <p class="text-sm text-slate-500 mb-6">手动从所选表单平台（tduck / 问卷星 / Tally）拉取最新数据并存入数据库。</p>
                             <div class="flex bg-slate-100 rounded-lg p-1 mb-4">
                                 <button onclick="setSyncPlatform('tduck')" id="sync-platform-tduck" class="sync-platform-btn flex-1 px-3 py-1.5 text-sm rounded-md transition-all bg-white shadow-sm text-slate-800 font-medium">tduck</button>
                                 <button onclick="setSyncPlatform('wjx')" id="sync-platform-wjx" class="sync-platform-btn flex-1 px-3 py-1.5 text-sm rounded-md transition-all text-slate-600">问卷星 (wjx)</button>
+                                <button onclick="setSyncPlatform('tally')" id="sync-platform-tally" class="sync-platform-btn flex-1 px-3 py-1.5 text-sm rounded-md transition-all text-slate-600">Tally</button>
                             </div>
                             <div id="sync-time-fields" class="space-y-4">
                                 <div>
@@ -440,6 +451,32 @@
                             <button onclick="testApi('wjxfields')" class="w-full px-4 py-2 bg-rose-600 text-white rounded-lg hover:bg-rose-700 transition-colors text-sm font-medium">获取</button>
                             <pre id="result-wjxfields" class="mt-3 p-3 bg-slate-50 rounded-lg text-xs overflow-x-auto hidden"></pre>
                         </div>
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
+                            <div class="flex items-center gap-3 mb-4">
+                                <div class="w-10 h-10 bg-lime-50 rounded-lg flex items-center justify-center">
+                                    <i class="fas fa-list-check text-lime-600"></i>
+                                </div>
+                                <div>
+                                    <h3 class="font-bold text-slate-800">Tally 连接</h3>
+                                    <p class="text-xs text-slate-500">/test/tally</p>
+                                </div>
+                            </div>
+                            <button onclick="testApi('tallyconn')" class="w-full px-4 py-2 bg-lime-600 text-white rounded-lg hover:bg-lime-700 transition-colors text-sm font-medium">测试</button>
+                            <pre id="result-tallyconn" class="mt-3 p-3 bg-slate-50 rounded-lg text-xs overflow-x-auto hidden"></pre>
+                        </div>
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
+                            <div class="flex items-center gap-3 mb-4">
+                                <div class="w-10 h-10 bg-amber-50 rounded-lg flex items-center justify-center">
+                                    <i class="fas fa-clipboard-check text-amber-600"></i>
+                                </div>
+                                <div>
+                                    <h3 class="font-bold text-slate-800">Tally 表单字段</h3>
+                                    <p class="text-xs text-slate-500">/api/tally/fields</p>
+                                </div>
+                            </div>
+                            <button onclick="testApi('tallyfields')" class="w-full px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors text-sm font-medium">获取</button>
+                            <pre id="result-tallyfields" class="mt-3 p-3 bg-slate-50 rounded-lg text-xs overflow-x-auto hidden"></pre>
+                        </div>
                     </div>
                 </div>
 
@@ -459,9 +496,9 @@
                         </div>
                         <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6">
                             <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
-                                <i class="fas fa-random text-primary-600"></i> 表单平台选择（二选一）
+                                <i class="fas fa-random text-primary-600"></i> 表单平台选择（三选一）
                             </h3>
-                            <p class="text-sm text-slate-500 mb-4">启用问卷星会自动禁用 tduck（反之亦然）。被禁用平台的 Webhook 将返回 403。切换会写入 config.json 并热更新，不触碰 api_key 等敏感配置。</p>
+                            <p class="text-sm text-slate-500 mb-4">启用某个平台会自动禁用其他平台。被禁用平台的 Webhook 将返回 403。切换会写入 config.json 并热更新，不触碰 api_key 等敏感配置。</p>
                             <div class="space-y-3 mb-4">
                                 <button onclick="selectConfigPlatform('tduck')" id="cfg-platform-tduck" class="cfg-platform-btn w-full px-4 py-3 rounded-xl border-2 border-slate-200 hover:border-primary-300 hover:bg-primary-50 text-left transition-all">
                                     <div class="flex items-center justify-between">
@@ -475,6 +512,12 @@
                                         <span class="text-xs text-slate-500">问卷星开放平台 API</span>
                                     </div>
                                 </button>
+                                <button onclick="selectConfigPlatform('tally')" id="cfg-platform-tally" class="cfg-platform-btn w-full px-4 py-3 rounded-xl border-2 border-slate-200 hover:border-primary-300 hover:bg-primary-50 text-left transition-all">
+                                    <div class="flex items-center justify-between">
+                                        <span class="font-medium text-slate-800">Tally</span>
+                                        <span class="text-xs text-slate-500">tally.so 表单平台</span>
+                                    </div>
+                                </button>
                             </div>
                             <button onclick="savePlatformSelection()" class="w-full px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium">保存并切换</button>
                             <div id="platform-switch-result" class="mt-4 hidden"></div>
@@ -485,7 +528,7 @@
                             <h3 class="font-bold text-slate-800 mb-1 flex items-center gap-2">
                                 <i class="fas fa-sync-alt text-emerald-600"></i> 表单字段同步
                             </h3>
-                            <p class="text-sm text-slate-500 mb-4">从当前启用平台拉取表单字段，映射到 班级/姓名/投稿内容。保存后立即生效，无需重启服务。</p>
+                            <p class="text-sm text-slate-500 mb-4">从当前启用平台拉取表单字段，映射到 班级/姓名/投稿内容/投稿栏目/附件。保存后立即生效，无需重启服务。</p>
                             <div id="field-sync-header" class="flex items-center justify-between mb-3">
                                 <span class="text-sm font-medium text-slate-700">当前平台：<span id="field-sync-platform" class="text-primary-600">-</span></span>
                                 <button onclick="loadFieldSync()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm text-slate-700 transition-colors">
@@ -524,6 +567,14 @@
                                         <div>
                                             <label class="block text-sm font-medium text-slate-700 mb-1">投稿内容字段</label>
                                             <select id="map-content" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"></select>
+                                        </div>
+                                        <div>
+                                            <label class="block text-sm font-medium text-slate-700 mb-1">投稿栏目字段 <span class="text-xs font-normal text-slate-400">（可选）</span></label>
+                                            <select id="map-category" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"></select>
+                                        </div>
+                                        <div>
+                                            <label class="block text-sm font-medium text-slate-700 mb-1">附件字段 <span class="text-xs font-normal text-slate-400">（可选）</span></label>
+                                            <select id="map-attachment" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm"></select>
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-2 mt-4">
@@ -610,6 +661,75 @@
                                     <i class="fas fa-save mr-1"></i>保存问卷星配置
                                 </button>
                                 <div id="cfg-section-wjx-result" class="hidden"></div>
+                            </div>
+                        </div>
+
+                        <!-- Tally 配置 -->
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6" id="cfg-section-tally">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fas fa-list-check text-lime-600"></i> Tally 配置
+                            </h3>
+                            <div class="space-y-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">Tally API Key <span id="tally-api-key-status" class="text-xs font-normal text-slate-400"></span></label>
+                                    <div class="flex gap-2">
+                                        <input type="password" id="tally-api-key" data-config="tally.api_key" placeholder="已配置则留空不修改" class="flex-1 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                        <button onclick="clearConfigKey('tally.api_key')" class="px-3 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition-colors text-sm flex-shrink-0">清除</button>
+                                    </div>
+                                    <p class="text-xs text-slate-500 mt-1">在 Tally 后台 → Settings → API 中生成；留空表示保持当前值</p>
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">表单 ID（form_id）</label>
+                                    <input type="text" id="tally-form-id" data-config="tally.form_id" placeholder="如 mXy3Z1" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                    <p class="text-xs text-slate-500 mt-1">Tally 表单链接中的 ID，例如 https://tally.so/r/mXy3Z1</p>
+                                </div>
+                                <div class="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label class="flex items-center gap-2 text-sm font-medium text-slate-700 mt-1">
+                                            <input type="checkbox" id="tally-sync-enabled" data-config="tally.sync.enabled" class="rounded border-slate-300"> 定时同步
+                                        </label>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-slate-700 mb-1">间隔（分钟）</label>
+                                        <input type="number" min="1" id="tally-sync-interval" data-config="tally.sync.interval_minutes" data-config-type="int" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                    </div>
+                                </div>
+                                <button onclick="saveConfigSection('cfg-section-tally')" class="w-full px-4 py-2 bg-lime-600 text-white rounded-lg hover:bg-lime-700 transition-colors text-sm font-medium">
+                                    <i class="fas fa-save mr-1"></i>保存 Tally 配置
+                                </button>
+                                <div id="cfg-section-tally-result" class="hidden"></div>
+                            </div>
+                        </div>
+
+                        <!-- 附件配置 -->
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6" id="cfg-section-attachment">
+                            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i class="fas fa-paperclip text-violet-600"></i> 附件配置
+                            </h3>
+                            <div class="space-y-4">
+                                <label class="flex items-center gap-2 text-sm font-medium text-slate-700">
+                                    <input type="checkbox" id="attachment-enabled" data-config="attachment.enabled" class="rounded border-slate-300"> 启用附件下载
+                                </label>
+                                <p class="text-xs text-slate-500">启用后，投稿中的附件（图片/文件）将下载到本地服务器保存，并在投稿详情中预览。内网地址会被自动拒绝。</p>
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1">保存目录（save_dir）</label>
+                                    <input type="text" id="attachment-save-dir" data-config="attachment.save_dir" placeholder="data/uploads" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none font-mono text-sm">
+                                    <p class="text-xs text-slate-500 mt-1">相对路径基于项目根目录；修改后新附件存入新目录，历史附件仍按原路径访问</p>
+                                </div>
+                                <div class="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label class="block text-sm font-medium text-slate-700 mb-1">大小上限（MB）</label>
+                                        <input type="number" min="1" id="attachment-max-size" data-config="attachment.max_size_mb" data-config-type="int" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-slate-700 mb-1">下载超时（秒）</label>
+                                        <input type="number" min="1" id="attachment-timeout" data-config="attachment.timeout" data-config-type="int" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none text-sm">
+                                    </div>
+                                </div>
+                                <button onclick="saveConfigSection('cfg-section-attachment')" class="w-full px-4 py-2 bg-violet-600 text-white rounded-lg hover:bg-violet-700 transition-colors text-sm font-medium">
+                                    <i class="fas fa-save mr-1"></i>保存附件配置
+                                </button>
+                                <div id="cfg-section-attachment-result" class="hidden"></div>
                             </div>
                         </div>
 
@@ -754,6 +874,7 @@
             <div class="px-6 py-4 border-t border-slate-100 flex justify-end gap-2">
                 <button onclick="closeModal()" class="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors text-sm">关闭</button>
                 <button id="modal-reject-btn" onclick="rejectCurrentPost()" class="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-sm hidden">拒绝</button>
+                <button id="modal-delete-btn" onclick="deleteCurrentPost()" class="px-4 py-2 bg-slate-200 text-slate-700 rounded-lg hover:bg-red-100 hover:text-red-600 transition-colors text-sm hidden">删除</button>
                 <button id="modal-sync-btn" onclick="syncCurrentPost()" class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm hidden">同步到 Halo</button>
             </div>
         </div>
@@ -947,6 +1068,7 @@
                         <div class="flex items-center gap-2">
                             <button onclick="showPostDetail(${p.id})" class="p-1.5 hover:bg-slate-100 rounded text-slate-500" title="查看"><i class="fas fa-eye"></i></button>
                             ${p.status === 'pending' ? `<button onclick="rejectPost(${p.id})" class="p-1.5 hover:bg-red-50 rounded text-red-500" title="拒绝"><i class="fas fa-times"></i></button>` : ''}
+                            <button onclick="deletePost(${p.id})" class="p-1.5 hover:bg-red-50 rounded text-red-500" title="删除"><i class="fas fa-trash"></i></button>
                         </div>
                     </td>
                 </tr>
@@ -1000,6 +1122,20 @@
             });
         }
 
+        // 附件渲染：图片直接预览，其他类型显示下载链接（经 /uploads/ 静态路由）
+        function renderAttachments(atts) {
+            if (!atts || !atts.length) return '';
+            const items = atts.map(a => {
+                const path = encodeURIComponent(a.path || '');
+                const src = `${API_BASE}/uploads/${path}`;
+                if (/\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i.test(a.name || a.path || '')) {
+                    return `<img src="${src}" alt="${escapeHtml(a.name || '附件')}" class="max-h-48 rounded-lg border border-slate-200" loading="lazy">`;
+                }
+                return `<a href="${src}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm text-primary-600 transition-colors"><i class="fas fa-paperclip"></i>${escapeHtml(a.name || '附件')}</a>`;
+            }).join('');
+            return `<div class="flex flex-wrap items-center gap-3 pt-3"><span class="text-xs font-semibold text-slate-500">附件</span>${items}</div>`;
+        }
+
         // Post Detail
         async function showPostDetail(id) {
             try {
@@ -1017,14 +1153,17 @@
                             <span class="ml-auto px-3 py-1 text-sm rounded-full ${getStatusClass(p.status)}">${getStatusText(p.status)}</span>
                         </div>
                         <div class="bg-slate-50 rounded-xl p-4">
-                            <h4 class="font-bold text-slate-800 mb-2">${escapeHtml(p.title)}</h4>
+                            <h4 class="font-bold text-slate-800 mb-2">${p.category ? `<span class="inline-block px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-xs font-medium mr-2 align-middle">${escapeHtml(p.category)}</span>` : ''}${escapeHtml(p.title)}</h4>
                             <div class="text-slate-700 prose prose-sm max-w-none">${sanitizeHtml(p.content)}</div>
+                            ${renderAttachments(p.attachments)}
                         </div>
                         <div class="grid grid-cols-2 gap-4 text-sm">
                             <div><span class="text-slate-500">tduck ID:</span> <span class="text-slate-800">${escapeHtml(String(p.tduck_id)) || '-'}</span></div>
                             <div><span class="text-slate-500">序号:</span> <span class="text-slate-800">${escapeHtml(String(p.tduck_serial)) || '-'}</span></div>
                             ${p.wjx_activity ? `<div><span class="text-slate-500">问卷ID:</span> <span class="text-slate-800">${escapeHtml(String(p.wjx_activity))}</span></div>` : ''}
                             ${p.wjx_joinid ? `<div><span class="text-slate-500">答卷编号:</span> <span class="text-slate-800">${escapeHtml(String(p.wjx_joinid))}</span></div>` : ''}
+                            ${p.tally_form_id ? `<div><span class="text-slate-500">Tally 表单ID:</span> <span class="text-slate-800">${escapeHtml(String(p.tally_form_id))}</span></div>` : ''}
+                            ${p.tally_response_id ? `<div><span class="text-slate-500">Tally 答卷编号:</span> <span class="text-slate-800">${escapeHtml(String(p.tally_response_id))}</span></div>` : ''}
                             <div><span class="text-slate-500">提交时间:</span> <span class="text-slate-800">${escapeHtml(p.submit_time) || '-'}</span></div>
                             <div><span class="text-slate-500">提交地点:</span> <span class="text-slate-800">${escapeHtml(p.submit_address) || '-'}</span></div>
                             <div><span class="text-slate-500">微信昵称:</span> <span class="text-slate-800">${escapeHtml(p.wx_nickname || '-')}</span></div>
@@ -1035,6 +1174,7 @@
                 `;
                 document.getElementById('modal-reject-btn').classList.toggle('hidden', p.status !== 'pending');
                 document.getElementById('modal-sync-btn').classList.toggle('hidden', p.status !== 'pending');
+                document.getElementById('modal-delete-btn').classList.remove('hidden');
                 document.getElementById('post-modal').classList.remove('hidden');
                 document.getElementById('post-modal').classList.add('flex');
             } catch (e) {
@@ -1062,6 +1202,25 @@
 
         async function rejectCurrentPost() {
             if (currentPostId) await rejectPost(currentPostId);
+            closeModal();
+        }
+
+        async function deletePost(id) {
+            const tips = '确定要删除这条投稿吗？删除后不可恢复，已同步到 Halo 的文章不受影响。';
+            if (!confirm(tips)) return;
+            try {
+                const res = await apiPost(`/api/posts/${id}/delete`);
+                const files = (res && res.deleted_files && res.deleted_files.length) ? `（清理附件 ${res.deleted_files.length} 个）` : '';
+                showToast(`投稿已删除${files}`);
+                loadPosts(postsPage);
+                if (currentPage === 'dashboard') loadDashboard();
+            } catch (e) {
+                showToast('删除失败: ' + e.message, 'error');
+            }
+        }
+
+        async function deleteCurrentPost() {
+            if (currentPostId) await deletePost(currentPostId);
             closeModal();
         }
 
@@ -1116,8 +1275,10 @@
         function getCurrentPlatform() {
             const t = platformConfig?.tduck?.enabled;
             const w = platformConfig?.wjx?.enabled;
-            if (w && !t) return 'wjx';
-            return 'tduck'; // 双启用或双禁用时默认 tduck
+            const y = platformConfig?.tally?.enabled;
+            const enabled = [t && 'tduck', w && 'wjx', y && 'tally'].filter(Boolean);
+            if (enabled.length === 1) return enabled[0];
+            return 'tduck'; // 多启用或全禁用时默认 tduck
         }
 
         async function initSyncPage() {
@@ -1137,11 +1298,12 @@
                 active.classList.add('bg-white', 'shadow-sm', 'text-slate-800', 'font-medium');
                 active.classList.remove('text-slate-600');
             }
-            // 时间输入仅 tduck 显示（问卷星接口无时间参数）
+            // 时间输入仅 tduck 显示（问卷星/Tally 接口无时间参数）
             document.getElementById('sync-time-fields').classList.toggle('hidden', syncPlatform !== 'tduck');
             // 定时任务描述显示当前平台
+            const platformNames = { tduck: 'tduck', wjx: '问卷星', tally: 'Tally' };
             document.getElementById('scheduler-platform-desc').textContent =
-                `每 5 分钟自动从${syncPlatform === 'wjx' ? '问卷星' : 'tduck'}拉取数据`;
+                `每 5 分钟自动从${platformNames[syncPlatform] || 'tduck'}拉取数据`;
         }
 
         function setSyncPlatform(p) {
@@ -1150,6 +1312,19 @@
         }
 
         async function syncFromPlatform() {
+            if (syncPlatform === 'tally') {
+                try {
+                    const res = await apiPost('/api/tally/sync');
+                    const div = document.getElementById('platform-sync-result');
+                    div.classList.remove('hidden');
+                    div.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">成功: ${res.success}, 跳过: ${res.skipped}, 失败: ${res.error}</div>`;
+                    showToast(`同步完成: ${res.success} 条成功`);
+                    if (currentPage === 'dashboard') loadDashboard();
+                } catch (e) {
+                    showToast('同步失败: ' + e.message, 'error');
+                }
+                return;
+            }
             if (syncPlatform === 'wjx') {
                 try {
                     const res = await apiPost('/api/wjx/sync');
@@ -1213,7 +1388,9 @@
                 tags: '/test/halo/tags',
                 fields: '/api/tduck/fields',
                 wjxconn: '/test/wjx',
-                wjxfields: '/api/wjx/fields'
+                wjxfields: '/api/wjx/fields',
+                tallyconn: '/test/tally',
+                tallyfields: '/api/tally/fields'
             };
             const pre = document.getElementById(`result-${type}`);
             pre.classList.remove('hidden');
@@ -1269,6 +1446,9 @@
             'wjx.activity': d => d.wjx?.activity || '',
             'wjx.sync.enabled': d => !!d.wjx?.sync_enabled,
             'wjx.sync.interval_minutes': d => d.wjx?.sync_interval ?? 5,
+            'tally.form_id': d => d.tally?.form_id || '',
+            'tally.sync.enabled': d => !!d.tally?.sync_enabled,
+            'tally.sync.interval_minutes': d => d.tally?.sync_interval ?? 5,
             'halo.enabled': d => !!d.halo?.enabled,
             'halo.api_url': d => d.halo?.api_url || '',
             'halo.site_name': d => d.halo?.site_name || '',
@@ -1278,6 +1458,10 @@
             'review.enable_ai_review': d => !!d.review?.enable_ai_review,
             'review.ai_review_type': d => d.review?.ai_review_type || '',
             'content_filter.replace_mode': d => !!d.content_filter?.replace_mode,
+            'attachment.enabled': d => !!d.attachment?.enabled,
+            'attachment.save_dir': d => d.attachment?.save_dir || 'data/uploads',
+            'attachment.max_size_mb': d => d.attachment?.max_size_mb ?? 20,
+            'attachment.timeout': d => d.attachment?.timeout ?? 15,
         };
 
         function setSecretStatus(elId, has) {
@@ -1299,6 +1483,7 @@
             });
             setSecretStatus('tduck-api-key-status', platformConfig.tduck?.has_api_key);
             setSecretStatus('wjx-api-key-status', platformConfig.wjx?.has_api_key);
+            setSecretStatus('tally-api-key-status', platformConfig.tally?.has_api_key);
             setSecretStatus('halo-api-token-status', platformConfig.halo?.has_api_token);
             setSecretStatus('review-openai-key-status', platformConfig.review?.has_openai_api_key);
         }
@@ -1362,7 +1547,8 @@
 
         async function loadFieldSync() {
             const platform = getCurrentPlatform();
-            document.getElementById('field-sync-platform').textContent = platform === 'wjx' ? '问卷星' : 'tduck';
+            const platformNames = { tduck: 'tduck', wjx: '问卷星', tally: 'Tally' };
+            document.getElementById('field-sync-platform').textContent = platformNames[platform] || 'tduck';
             const statusEl = document.getElementById('field-sync-status');
             statusEl.innerHTML = '';
             try {
@@ -1394,7 +1580,7 @@
         }
 
         function renderMappingSelects(mapping, fields) {
-            [['class', 'map-class'], ['name', 'map-name'], ['content', 'map-content']].forEach(([role, elId]) => {
+            [['class', 'map-class'], ['name', 'map-name'], ['content', 'map-content'], ['category', 'map-category'], ['attachment', 'map-attachment']].forEach(([role, elId]) => {
                 const select = document.getElementById(elId);
                 if (!select) return;
                 const current = mapping?.[role] || '';
@@ -1407,7 +1593,7 @@
 
         function autoMatchFields() {
             if (!fieldSyncData?.suggested) return;
-            [['class', 'map-class'], ['name', 'map-name'], ['content', 'map-content']].forEach(([role, elId]) => {
+            [['class', 'map-class'], ['name', 'map-name'], ['content', 'map-content'], ['category', 'map-category'], ['attachment', 'map-attachment']].forEach(([role, elId]) => {
                 const select = document.getElementById(elId);
                 if (select && fieldSyncData.suggested[role]) select.value = fieldSyncData.suggested[role];
             });
@@ -1417,7 +1603,7 @@
         async function saveFieldMapping() {
             const platform = getCurrentPlatform();
             const body = {};
-            [['class', 'map-class'], ['name', 'map-name'], ['content', 'map-content']].forEach(([role, elId]) => {
+            [['class', 'map-class'], ['name', 'map-name'], ['content', 'map-content'], ['category', 'map-category'], ['attachment', 'map-attachment']].forEach(([role, elId]) => {
                 body[`${platform}.field_ids.${role}`] = document.getElementById(elId).value;
             });
             try {
@@ -1490,7 +1676,8 @@
                 await loadPlatformConfig();
                 loadBackendConfig();
                 checkApiStatus();
-                showToast(`已切换到 ${res.platform === 'wjx' ? '问卷星' : 'tduck'}`);
+                const platformNames = { tduck: 'tduck', wjx: '问卷星', tally: 'Tally' };
+                showToast(`已切换到 ${platformNames[res.platform] || res.platform}`);
             } catch (e) {
                 showToast('切换失败: ' + e.message, 'error');
             }
@@ -1514,6 +1701,7 @@
             await loadPlatformConfig();
             const tduckEnabled = platformConfig?.tduck?.enabled;
             const wjxEnabled = platformConfig?.wjx?.enabled;
+            const tallyEnabled = platformConfig?.tally?.enabled;
 
             if (tduckEnabled) {
                 try {
@@ -1535,6 +1723,17 @@
                 }
             } else {
                 document.getElementById('wjx-status').innerHTML = '<span class="text-amber-600 font-medium">已禁用</span>';
+            }
+
+            if (tallyEnabled) {
+                try {
+                    const tally = await apiGet('/test/tally');
+                    document.getElementById('tally-status').innerHTML = `<span class="text-emerald-600 font-medium">${tally.status === 'ok' ? '正常' : '异常'}</span>`;
+                } catch (e) {
+                    document.getElementById('tally-status').innerHTML = '<span class="text-red-600 font-medium">离线</span>';
+                }
+            } else {
+                document.getElementById('tally-status').innerHTML = '<span class="text-amber-600 font-medium">已禁用</span>';
             }
 
             try {

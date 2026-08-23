@@ -22,7 +22,8 @@ class TestSuggestFieldMapping:
             {"value": "q3", "label": "投稿内容", "type": "4"},
         ]
         result = suggest_field_mapping(fields)
-        assert result == {"class": "q1", "name": "q2", "content": "q3"}
+        assert result == {"class": "q1", "name": "q2", "content": "q3",
+                          "category": None, "attachment": None}
 
     def test_keyword_variants(self):
         """测试关键词变体（班/名字/正文）"""
@@ -32,7 +33,8 @@ class TestSuggestFieldMapping:
             {"value": "f3", "label": "正文", "type": "4"},
         ]
         result = suggest_field_mapping(fields)
-        assert result == {"class": "f1", "name": "f2", "content": "f3"}
+        assert result == {"class": "f1", "name": "f2", "content": "f3",
+                          "category": None, "attachment": None}
 
     def test_name_prefers_real_name_over_nickname(self):
         """测试真名优先于微信昵称（昵称类字段为后手）"""
@@ -54,7 +56,38 @@ class TestSuggestFieldMapping:
             {"value": "f2", "label": "其他说明", "type": "4"},
         ]
         result = suggest_field_mapping(fields)
-        assert result == {"class": None, "name": None, "content": None}
+        assert result == {"class": None, "name": None, "content": None,
+                          "category": None, "attachment": None}
+
+    def test_category_keywords(self):
+        """测试栏目关键词匹配（栏目/分类/板块/类别）"""
+        fields = [
+            {"value": "f1", "label": "投稿栏目", "type": "3"},
+            {"value": "f2", "label": "内容分类", "type": "3"},
+            {"value": "f3", "label": "版块", "type": "3"},
+        ]
+        assert suggest_field_mapping(fields)["category"] == "f1"
+
+    def test_attachment_keywords(self):
+        """测试附件关键词匹配（附件/图片/照片/文件/上传）"""
+        fields = [
+            {"value": "f1", "label": "上传图片", "type": "6"},
+            {"value": "f2", "label": "附件", "type": "6"},
+        ]
+        assert suggest_field_mapping(fields)["attachment"] == "f1"
+
+    def test_category_and_attachment_full_mapping(self):
+        """测试五个角色完整映射"""
+        fields = [
+            {"value": "q1", "label": "班级", "type": "3"},
+            {"value": "q2", "label": "姓名", "type": "3"},
+            {"value": "q3", "label": "投稿内容", "type": "4"},
+            {"value": "q4", "label": "投稿栏目", "type": "3"},
+            {"value": "q5", "label": "上传附件", "type": "6"},
+        ]
+        result = suggest_field_mapping(fields)
+        assert result == {"class": "q1", "name": "q2", "content": "q3",
+                          "category": "q4", "attachment": "q5"}
 
     def test_first_match_wins(self):
         """测试同角色取首个匹配字段"""

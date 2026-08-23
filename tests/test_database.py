@@ -259,6 +259,8 @@ class TestDatabase:
             assert "source" in columns
             assert "wjx_activity" in columns
             assert "wjx_joinid" in columns
+            assert "category" in columns
+            assert "attachments" in columns
 
             # 4. 验证迁移后的默认值生效（旧记录 source 为 'tduck'）
             with engine.connect() as conn:

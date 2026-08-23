@@ -1,6 +1,28 @@
-# Hya-Press 校园墙同步服务
+# Hya-Press 校园墙同步服务 v1.0.2
 基于ic-horizon-os的campus-wall-sync
 将 表单平台API 表单收到的投稿自动存入数据库，支持人工/AI 审核。
+
+支持的表单平台：**tduck / 问卷星 (wjx) / Tally**（三选一启用）。
+
+## 版本更新信息
+
+### v1.0.2
+
+- **新增 Tally 表单平台支持**：API 定时同步 + Webhook 推送 + 字段定义接口（`/api/tally/fields`），
+  管理后台新增 Tally 配置卡片，配置全程 GUI 化
+- **修复 Tally 同步 401 报错**：Tally API 升级后旧接口 `/responses` 已失效，
+  迁移到新版 `/submissions` 接口（分页拉取 + 答案归一化），文件上传题答案保留 URL
+- **新增投稿栏目同步**：表单「投稿栏目」题可映射为 category 角色，
+  标题自动加前缀（`【表白墙】班级-姓名投稿`），栏目存入独立数据库列并加入 tags
+- **新增附件下载**：表单附件题可映射为 attachment 角色，投稿中的附件 URL
+  自动下载到本地 `data/uploads/`（含 SSRF 防护与大小限制），数据库以 JSON 保存元信息，
+  管理后台投稿详情可直接预览图片（`/uploads/` 路由）
+- **字段同步新增两个角色**：投稿栏目（栏目/分类/板块/类别）、附件（附件/图片/照片/文件/上传），
+  自动匹配并写入 GUI 配置，解析器动态读取立即生效
+- **新增删除投稿功能**：管理后台投稿列表与详情弹窗可删除投稿
+  （数据库记录 + 本地附件文件一并清理，已同步到 Halo 的文章不受影响）
+- 配置热更新支持扩展：`attachment.*`（enabled/save_dir/max_size_mb/timeout）
+- 数据库自动迁移新增 `category` / `attachments` 列，旧数据无需手动处理
 
 ## 工作流程
 
@@ -9,11 +31,12 @@
 │                        投稿处理流程                              │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│  表单平台提交 (tduck / 问卷星)                                    │
+│  表单平台提交 (tduck / 问卷星 / Tally)                            │
 │      ↓                                                          │
 │  Webhook 触发 / 定时同步                                         │
 │      ↓                                                          │
-│  解析表单数据 (questionnaire_parser.py / wjx_parser.py)          │
+│  解析表单数据 (questionnaire_parser.py / wjx_parser.py /         │
+│               tally_parser.py)                                  │
 │      ↓                                                          │
 │  敏感词过滤 (content_filter.py)                                  │
 │      ↓                                                          │
@@ -91,7 +114,9 @@ cp config.json.example config.json
         "field_ids": {
             "class": "inputxxx",
             "name": "inputyyy",
-            "content": "textareazzz"
+            "content": "textareazzz",
+            "category": "",        // 投稿栏目题目 ID（可选）
+            "attachment": ""       // 附件上传题目 ID（可选）
         },
         "sync": {
             "enabled": true,
@@ -105,7 +130,25 @@ cp config.json.example config.json
         "field_ids": {
             "class": "q1",
             "name": "q2",
-            "content": "q3"
+            "content": "q3",
+            "category": "",        // 投稿栏目题目编号（可选）
+            "attachment": ""       // 附件上传题目编号（可选）
+        },
+        "sync": {
+            "enabled": true,
+            "interval_minutes": 5
+        }
+    },
+    "tally": {
+        "enabled": false,
+        "api_key": "你的 Tally API Key",
+        "form_id": "表单ID",
+        "field_ids": {
+            "class": "班级题目ID（访问 /api/tally/fields 查看）",
+            "name": "姓名题目ID",
+            "content": "投稿内容题目ID",
+            "category": "",        // 投稿栏目题目 ID（可选）
+            "attachment": ""       // 附件上传题目 ID（可选）
         },
         "sync": {
             "enabled": true,
@@ -114,6 +157,12 @@ cp config.json.example config.json
     },
     "content_filter": {
         "replace_mode": true
+    },
+    "attachment": {
+        "enabled": false,          // 启用附件下载到本地
+        "save_dir": "data/uploads",// 保存目录（相对路径基于项目根）
+        "max_size_mb": 20,         // 单个附件大小上限（MB）
+        "timeout": 15              // 下载超时（秒）
     }
 }
 ```
@@ -129,6 +178,7 @@ python -m src.app
 - 投稿列表: http://localhost:5000/api/posts
 - 查看字段定义: http://localhost:5000/api/tduck/fields
 - 查看问卷题目: http://localhost:5000/api/wjx/fields
+- 查看 Tally 字段: http://localhost:5000/api/tally/fields
 
 
 ## 配置说明
@@ -177,7 +227,21 @@ python -m src.app
 }
 ```
 
-注意：tduck 默认启用（向后兼容），问卷星默认禁用，需要显式设置 `wjx.enabled = true`。
+### Tally 定时同步
+
+```json
+{
+    "tally": {
+        "enabled": true,               // 必须先启用 Tally 平台
+        "sync": {
+            "enabled": true,           // 启用定时同步
+            "interval_minutes": 5      // 每 5 分钟同步一次
+        }
+    }
+}
+```
+
+注意：tduck 默认启用（向后兼容），问卷星 / Tally 默认禁用，需要显式设置 `wjx.enabled = true` 或 `tally.enabled = true`。三个平台严格互斥，启用一个会自动禁用另外两个。
 
 ### 敏感词过滤模式
 
@@ -188,6 +252,15 @@ python -m src.app
     }
 }
 ```
+
+### 投稿栏目与附件
+
+表单中的「投稿栏目」和「附件上传」题为可选角色，在管理后台「字段同步」卡片中映射保存后生效：
+
+- **投稿栏目**：标题自动加前缀（`【表白墙】高一十三班-小明的投稿`），栏目单独存入 `category` 列，并加入 tags
+- **附件**：启用 `attachment.enabled` 后，附件 URL 会下载到本地 `data/uploads/` 目录（含 SSRF 防护与大小限制），
+  数据库以 JSON 列表保存元信息，管理后台投稿详情经 `/uploads/` 路由预览图片
+- 未配置栏目/附件角色或值为空时自动跳过，不影响正常投稿
 
 ### 配置热更新
 
@@ -204,11 +277,14 @@ curl -X POST http://localhost:5000/api/config/reload
 **支持热更新的配置：**
 - `tduck.api_key` - tduck API 密钥
 - `wjx.api_key` - 问卷星开放平台 ApiKey
+- `tally.api_key` - Tally API Key
 - `halo.api_token` - Halo API Token
-- `tduck.field_ids.*` - tduck 表单字段映射
-- `wjx.field_ids.*` - 问卷星题目映射
+- `tduck.field_ids.*` - tduck 表单字段映射（含 category/attachment）
+- `wjx.field_ids.*` - 问卷星题目映射（含 category/attachment）
+- `tally.field_ids.*` - Tally 字段映射（含 category/attachment）
 - `review.*` - 审核配置
 - `content_filter.*` - 内容过滤配置
+- `attachment.*` - 附件下载配置（enabled/save_dir/max_size_mb/timeout）
 
 **不支持热更新（需重启）：**
 - `database.path` - 数据库路径
@@ -225,6 +301,7 @@ curl -X POST http://localhost:5000/api/config/reload
 | `/api/posts/<id>` | GET | 获取单条投稿详情 |
 | `/api/posts/<id>/reject` | POST | 拒绝投稿 |
 | `/api/posts/sync-to-halo` | POST | 同步到 Halo（需启用 halo.enabled） |
+| `/api/posts/create` | POST | 手动创建投稿（测试用） |
 
 ### tduck 相关
 
@@ -241,6 +318,14 @@ curl -X POST http://localhost:5000/api/config/reload
 | `/webhook/wjx` | POST | 接收问卷星数据推送 |
 | `/api/wjx/sync` | POST | 手动同步问卷星历史答卷 |
 | `/api/wjx/fields` | GET | 获取问卷题目定义 |
+
+### Tally 相关
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/webhook/tally` | POST | 接收 Tally Webhook 推送 |
+| `/api/tally/sync` | POST | 手动同步 Tally 历史答卷 |
+| `/api/tally/fields` | GET | 获取 Tally 表单字段定义 |
 
 ### 定时任务
 
@@ -266,6 +351,7 @@ curl -X POST http://localhost:5000/api/config/reload
 | `/test/halo/tags` | GET | 获取 Halo 标签列表 |
 | `/test/tduck` | GET | 测试 tduck API 连接 |
 | `/test/wjx` | GET | 测试问卷星开放平台 API 连接 |
+| `/test/tally` | GET | 测试 Tally API 连接 |
 
 
 ## 投稿状态
@@ -426,6 +512,74 @@ curl -X POST http://localhost:5000/api/wjx/sync
 去重规则：按答卷编号（`joinid`）去重；答卷编号缺失时按（问卷 ID + 提交时间 + 内容）组合去重。
 
 
+## Tally 表单配置
+
+### 1. 获取 API Key
+
+在 Tally 后台 → Settings → API 中生成 API Key（需要 Pro 版或相应权限）。
+
+### 2. 获取表单 ID
+
+表单 ID 在表单链接的 URL 中，例如：
+```
+https://tally.so/r/mXy3Z1   →   form_id = "mXy3Z1"
+```
+
+### 3. 配置字段映射
+
+> **注意**：Tally API 升级后题目 ID 为**随机短 ID**（如 `EKOE2N`），
+> 不再是 `question_1, question_2, ...` 这类顺序编号，且每份表单各不相同。
+
+启动服务后访问 `GET http://localhost:5000/api/tally/fields` 查看实际题目 ID，然后填入 `config.json`：
+```json
+{
+    "tally": {
+        "form_id": "mXy3Z1",
+        "field_ids": {
+            "class": "EKOE2N",    // 班级题目 ID
+            "name": "JxP9Mq",     // 姓名题目 ID
+            "content": "Zq3KwL"   // 投稿内容题目 ID
+        }
+    }
+}
+```
+
+也可以在管理后台「字段映射」卡片中为 Tally 自动匹配并保存映射（无需手改 config.json）。
+
+### 4. 配置 Webhook 推送（无需 API 权限）
+
+在 Tally 表单 → Settings → Integrations → Webhooks 中配置推送地址：
+```
+http://your-server:5000/webhook/tally
+```
+Method: POST，Content-Type: application/json。
+
+推送数据示例：
+```json
+{
+    "eventId": "evt_xxx",
+    "createdAt": "2023-01-01T12:00:00.000Z",
+    "data": {
+        "responseId": "resp_xxx",
+        "fields": [
+            {"key": "question_1", "label": "班级", "type": "input", "value": "高一十三班"},
+            {"key": "question_2", "label": "姓名", "type": "input", "value": "小明"},
+            {"key": "question_3", "label": "投稿内容", "type": "textarea", "value": "我喜欢小红"}
+        ]
+    }
+}
+```
+
+### 5. 手动同步历史答卷
+
+如需首次迁移或补同步历史答卷（需要 API Key 权限）：
+```bash
+curl -X POST http://localhost:5000/api/tally/sync
+```
+
+去重规则：按答卷编号（`tally_response_id`）去重；答卷编号缺失时按（表单 ID + 提交时间 + 内容）组合去重。
+
+
 ## 开发指南
 
 ### 修改业务逻辑
@@ -436,6 +590,7 @@ curl -X POST http://localhost:5000/api/wjx/sync
 |------|------|----------|
 | `questionnaire_parser.py` | 解析 tduck 表单数据 | 表单字段有变化时 |
 | `wjx_parser.py` | 解析问卷星数据 | 问卷题目有变化时 |
+| `tally_parser.py` | 解析 Tally 数据 | Tally 表单题目有变化时 |
 | `content_filter.py` | 敏感词过滤 | 需要调整审核规则时 |
 
 ### 添加敏感词
@@ -484,14 +639,18 @@ docker-compose logs -f
 | id | INTEGER | 主键 |
 | title | VARCHAR(255) | 投稿标题 |
 | content | TEXT | 投稿内容 |
+| category | VARCHAR(50) | 投稿栏目（如 表白墙/失物招领） |
+| attachments | JSON | 附件列表 [{name, path, url, size}] |
 | class_name | VARCHAR(50) | 班级 |
 | user_name | VARCHAR(50) | 姓名 |
 | wx_nickname | VARCHAR(100) | 微信昵称 |
-| source | VARCHAR(20) | 来源平台（tduck/wjx） |
+| source | VARCHAR(20) | 来源平台（tduck/wjx/tally） |
 | status | VARCHAR(20) | 状态 |
 | tduck_id | INTEGER | tduck 记录 ID |
 | wjx_activity | VARCHAR(50) | 问卷星问卷 ID |
 | wjx_joinid | VARCHAR(50) | 问卷星答卷编号（去重键） |
+| tally_form_id | VARCHAR(50) | Tally 表单 ID |
+| tally_response_id | VARCHAR(100) | Tally 答卷编号（去重键） |
 | halo_post_id | VARCHAR(50) | Halo 文章 ID |
 | raw_data | JSON | 原始数据 |
 | created_at | DATETIME | 创建时间 |

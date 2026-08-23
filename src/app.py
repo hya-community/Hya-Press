@@ -1,11 +1,11 @@
 """
 Flask 主入口
 
-校园墙同步服务的HTTP入口，处理 tduck Webhook 并存入数据库。
+校园墙同步服务的HTTP入口，处理 tduck / 问卷星 / Tally Webhook 并存入数据库。
 
 工作流程：
-1. tduck 收到投稿 -> 触发 Webhook -> 本服务接收
-2. 调用 hooks/questionnaire_parser 解析表单数据
+1. 表单平台收到投稿 -> 触发 Webhook -> 本服务接收
+2. 调用 hooks/*_parser 解析表单数据
 3. 调用 hooks/content_filter 进行敏感词过滤
 4. 调用 hooks/ai_review 进行AI审核（可选）
 5. 审核通过 -> 存入数据库（状态为 pending）
@@ -21,6 +21,7 @@ from flask import Flask, request, jsonify, send_from_directory
 from src.config import config
 from src.services.tduck_client import TduckClient
 from src.services.wjx_client import WjxClient
+from src.services.tally_client import TallyClient
 from src.services.halo_client import HaloClient
 from src.utils.logger import setup_logger
 from src.database import init_db, get_session, close_db
@@ -37,6 +38,8 @@ CONFIG_UPDATE_WHITELIST = {
     "tduck.field_ids.class": "str",
     "tduck.field_ids.name": "str",
     "tduck.field_ids.content": "str",
+    "tduck.field_ids.category": "str",
+    "tduck.field_ids.attachment": "str",
     "tduck.sync.enabled": "bool",
     "tduck.sync.interval_minutes": "int",
     "wjx.api_key": "secret",
@@ -44,8 +47,19 @@ CONFIG_UPDATE_WHITELIST = {
     "wjx.field_ids.class": "str",
     "wjx.field_ids.name": "str",
     "wjx.field_ids.content": "str",
+    "wjx.field_ids.category": "str",
+    "wjx.field_ids.attachment": "str",
     "wjx.sync.enabled": "bool",
     "wjx.sync.interval_minutes": "int",
+    "tally.api_key": "secret",
+    "tally.form_id": "str",
+    "tally.field_ids.class": "str",
+    "tally.field_ids.name": "str",
+    "tally.field_ids.content": "str",
+    "tally.field_ids.category": "str",
+    "tally.field_ids.attachment": "str",
+    "tally.sync.enabled": "bool",
+    "tally.sync.interval_minutes": "int",
     "halo.enabled": "bool",
     "halo.api_url": "str",
     "halo.api_token": "secret",
@@ -57,10 +71,14 @@ CONFIG_UPDATE_WHITELIST = {
     "review.ai_review_type": "str",
     "review.openai_api_key": "secret",
     "content_filter.replace_mode": "bool",
+    "attachment.enabled": "bool",
+    "attachment.save_dir": "str",
+    "attachment.max_size_mb": "int",
+    "attachment.timeout": "int",
 }
 
 # 空字符串表示清除（has_* 状态回到未配置）的敏感键
-SECRET_KEYS = {"tduck.api_key", "wjx.api_key", "halo.api_token", "review.openai_api_key"}
+SECRET_KEYS = {"tduck.api_key", "wjx.api_key", "tally.api_key", "halo.api_token", "review.openai_api_key"}
 
 
 def _coerce_config_value(key: str, value: Any) -> Any:
@@ -115,13 +133,18 @@ def get_current_platform_name(cfg) -> str:
     获取当前启用的表单平台
 
     与前端 getCurrentPlatform() 逻辑一致：
-    - wjx 启用且 tduck 禁用时返回 wjx
-    - 双启用或双禁用时默认 tduck
+    - 恰好一个平台启用时返回该平台（tduck / wjx / tally 三选一）
+    - 多启用或全禁用时默认 tduck（向后兼容）
     """
-    tduck_enabled = cfg.tduck.get("enabled", True)
-    wjx_enabled = cfg.wjx.get("enabled", False)
-    if wjx_enabled and not tduck_enabled:
-        return "wjx"
+    enabled = []
+    if cfg.get("tduck", {}).get("enabled", True):
+        enabled.append("tduck")
+    if cfg.get("wjx", {}).get("enabled", False):
+        enabled.append("wjx")
+    if cfg.get("tally", {}).get("enabled", False):
+        enabled.append("tally")
+    if len(enabled) == 1:
+        return enabled[0]
     return "tduck"
 
 
@@ -167,6 +190,7 @@ def create_app() -> Flask:
     # ========== 客户端初始化 ==========
     tduck_client = TduckClient()
     wjx_client = WjxClient()
+    tally_client = TallyClient()
 
     halo_enabled = config.halo.get("enabled", False)
     halo_client = HaloClient() if halo_enabled else None
@@ -186,10 +210,27 @@ def create_app() -> Flask:
         """管理后台静态文件"""
         return send_from_directory(admin_dir, filename)
 
+    @app.route("/uploads/<path:filename>")
+    def uploads_files(filename):
+        """
+        附件静态路由（管理后台预览附件）
+
+        每次请求动态读取 attachment.save_dir（支持热更新），
+        路径穿越由 send_from_directory 防护。
+        """
+        # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
+        from src.services.attachment_downloader import get_save_dir
+        return send_from_directory(get_save_dir(), filename)
+
     @app.route("/health", methods=["GET"])
     def health_check():
         """健康检查接口，供运维监控系统调用"""
-        return jsonify({"status": "ok", "service": "campus-wall-sync"})
+        from src import __version__
+        return jsonify({
+            "status": "ok",
+            "service": "campus-wall-sync",
+            "version": __version__,
+        })
 
     @app.route("/webhook/tduck", methods=["POST"])
     def handle_tduck_webhook():
@@ -258,7 +299,8 @@ def create_app() -> Flask:
                     }), 200
 
             session = get_session()
-            post = Post.from_parsed(filtered_data)
+            from src.services.attachment_downloader import prepare_post
+            post = prepare_post(filtered_data)
             session.add(post)
             session.commit()
 
@@ -363,7 +405,8 @@ def create_app() -> Flask:
                     }), 200
 
             session = get_session()
-            post = Post.from_parsed(filtered_data)
+            from src.services.attachment_downloader import prepare_post
+            post = prepare_post(filtered_data)
             session.add(post)
             session.commit()
 
@@ -382,6 +425,113 @@ def create_app() -> Flask:
 
         except Exception as e:
             logger.error(f"处理数据推送时发生错误: {str(e)}", exc_info=True)
+            return jsonify({"error": f"服务器内部错误: {str(e)}"}), 500
+
+    @app.route("/webhook/tally", methods=["POST"])
+    def handle_tally_webhook():
+        """
+        Tally Webhook 处理接口
+
+        接收 Tally 表单的 Webhook 推送（在 Tally 表单 → Settings → Integrations
+        → Webhooks 中配置推送地址为 http://your-server:5000/webhook/tally），
+        流程与 tduck/问卷星 Webhook 一致：
+        1. 验证 Webhook 数据格式
+        2. 解析表单数据（hooks/tally_parser.py）
+        3. 敏感词过滤（hooks/content_filter.py）
+        4. AI审核（hooks/ai_review.py，可选）
+        5. 存入数据库（状态为 pending）
+
+        Tally Webhook 配置：
+        - URL: http://your-server:5000/webhook/tally
+        - Method: POST
+        - Content-Type: application/json
+        """
+        # 严格二选一：Tally 被禁用时拒绝接收（函数内局部导入，避免模块级 config 绑定失效）
+        from src.config import config as current_config
+        if not current_config.tally.get("enabled", False):
+            logger.warning("Tally 平台已禁用，拒绝 Webhook")
+            return jsonify({"error": "Tally 平台已禁用", "code": "platform_disabled"}), 403
+
+        logger.info("收到 Tally Webhook 请求")
+
+        try:
+            data = request.get_json()
+            if not data:
+                logger.warning("Webhook 请求体为空")
+                return jsonify({"error": "请求体为空"}), 400
+
+            if not tally_client.validate_webhook_payload(data):
+                logger.warning("Webhook 数据格式验证失败")
+                return jsonify({"error": "数据格式无效"}), 400
+
+            response_id = (data.get("data") or {}).get("responseId")
+            logger.info(f"接收到 Tally 答卷，答卷编号: {response_id}")
+
+            from src.hooks.tally_parser import parse_tally_push
+
+            parsed_data = parse_tally_push(data)
+            logger.info(f"解析后的数据 - 标题: {parsed_data['title']}, 作者姓名: {parsed_data['user_name']}")
+
+            # 按答卷编号去重（Webhook 重试时避免重复入库）
+            tally_response_id = parsed_data.get("tally_response_id")
+            if tally_response_id:
+                session = get_session()
+                existing = session.query(Post).filter(
+                    Post.tally_response_id == tally_response_id
+                ).first()
+                if existing:
+                    logger.info(f"答卷 {tally_response_id} 已存在（ID: {existing.id}），跳过")
+                    return jsonify({
+                        "status": "duplicate",
+                        "message": "答卷已存在，跳过",
+                        "post_id": existing.id
+                    }), 200
+
+            from src.hooks.content_filter import filter_content
+
+            filtered_result = filter_content(parsed_data)
+            if not filtered_result["passed"]:
+                logger.warning(f"内容未通过敏感词过滤: {filtered_result['reason']}")
+                return jsonify({
+                    "status": "filtered",
+                    "reason": filtered_result["reason"]
+                }), 200
+
+            filtered_data = filtered_result["data"]
+
+            review_config = config.review
+            if review_config.get("enable_ai_review", False):
+                from src.hooks.ai_review import review_content
+
+                review_result = review_content(filtered_data)
+                if not review_result["approved"]:
+                    logger.warning(f"内容未通过AI审核: {review_result['reason']}")
+                    return jsonify({
+                        "status": "pending_review",
+                        "reason": review_result["reason"]
+                    }), 200
+
+            session = get_session()
+            from src.services.attachment_downloader import prepare_post
+            post = prepare_post(filtered_data)
+            session.add(post)
+            session.commit()
+
+            logger.info(f"投稿已存入数据库，ID: {post.id}, 作者: {post.author}")
+            return jsonify({
+                "status": "success",
+                "message": "投稿已存入数据库",
+                "post_id": post.id,
+                "title": filtered_data["title"],
+                "author": post.author
+            }), 200
+
+        except ValueError as e:
+            logger.warning(f"数据验证失败: {str(e)}")
+            return jsonify({"error": str(e)}), 400
+
+        except Exception as e:
+            logger.error(f"处理 Webhook 时发生错误: {str(e)}", exc_info=True)
             return jsonify({"error": f"服务器内部错误: {str(e)}"}), 500
 
     @app.route("/api/posts", methods=["GET"])
@@ -461,6 +611,47 @@ def create_app() -> Flask:
 
         except Exception as e:
             logger.error(f"拒绝投稿失败: {str(e)}")
+            return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/posts/<int:post_id>/delete", methods=["POST"])
+    def delete_post(post_id: int):
+        """删除投稿（数据库记录 + 本地附件文件）"""
+        try:
+            session = get_session()
+            post = session.query(Post).filter(Post.id == post_id).first()
+
+            if not post:
+                return jsonify({"error": "投稿不存在"}), 404
+
+            # 清理该投稿下载到本地的附件文件（失败不阻断删除）
+            deleted_files = []
+            if post.attachments:
+                from src.services.attachment_downloader import get_save_dir
+                save_dir = get_save_dir()
+                for att in post.attachments or []:
+                    path = att.get("path") if isinstance(att, dict) else None
+                    if not path:
+                        continue
+                    try:
+                        target = save_dir / path
+                        if target.is_file():
+                            target.unlink()
+                            deleted_files.append(path)
+                    except Exception as e:
+                        logger.warning(f"删除附件文件失败: {path}: {e}")
+
+            session.delete(post)
+            session.commit()
+
+            logger.info(f"投稿 {post_id} 已删除（清理附件文件 {len(deleted_files)} 个）")
+            return jsonify({
+                "status": "success",
+                "message": "投稿已删除",
+                "deleted_files": deleted_files
+            }), 200
+
+        except Exception as e:
+            logger.error(f"删除投稿失败: {str(e)}")
             return jsonify({"error": str(e)}), 500
 
     @app.route("/api/posts/sync-to-halo", methods=["POST"])
@@ -662,7 +853,8 @@ def create_app() -> Flask:
                         skip_count += 1
                         continue
 
-                    post = Post.from_parsed(filtered_data)
+                    from src.services.attachment_downloader import prepare_post
+                    post = prepare_post(filtered_data)
                     session.add(post)
                     session.commit()
 
@@ -749,7 +941,8 @@ def create_app() -> Flask:
 
                     filtered_data = filtered_result["data"]
 
-                    post = Post.from_parsed(filtered_data)
+                    from src.services.attachment_downloader import prepare_post
+                    post = prepare_post(filtered_data)
                     session.add(post)
                     session.commit()
 
@@ -774,6 +967,87 @@ def create_app() -> Flask:
 
         except Exception as e:
             logger.error(f"同步问卷星数据时发生错误: {str(e)}", exc_info=True)
+            return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/tally/sync", methods=["POST"])
+    def sync_tally_data():
+        """
+        手动触发 Tally 数据同步
+
+        从 Tally API 获取答卷数据并存入数据库。
+        用于首次迁移或补同步历史答卷。
+
+        需要 config.json 中配置:
+        - tally.api_key（Tally API Key）
+        - tally.form_id（表单 ID）
+
+        去重规则：按答卷编号（tally_response_id）去重。
+        """
+        logger.info("收到 Tally 手动同步请求")
+
+        try:
+            records = tally_client.get_responses()
+            logger.info(f"获取到 {len(records)} 条答卷，开始同步...")
+
+            from src.hooks.tally_parser import parse_tally_push
+            from src.hooks.content_filter import filter_content
+
+            session = get_session()
+            success_count = 0
+            skip_count = 0
+            error_count = 0
+
+            for record in records:
+                try:
+                    parsed_data = parse_tally_push(record)
+
+                    # 去重：按答卷编号（responseId）
+                    response_id = parsed_data.get("tally_response_id")
+                    existing = None
+                    if response_id:
+                        existing = session.query(Post).filter(
+                            Post.tally_response_id == response_id
+                        ).first()
+
+                    if existing:
+                        logger.debug(f"答卷 {response_id or '（无编号）'} 已存在，跳过")
+                        skip_count += 1
+                        continue
+
+                    filtered_result = filter_content(parsed_data)
+                    if not filtered_result["passed"]:
+                        logger.warning(f"跳过答卷 {response_id or record.get('responseId')}: 未通过敏感词过滤")
+                        skip_count += 1
+                        continue
+
+                    filtered_data = filtered_result["data"]
+
+                    from src.services.attachment_downloader import prepare_post
+                    post = prepare_post(filtered_data)
+                    session.add(post)
+                    session.commit()
+
+                    success_count += 1
+                    logger.info(f"成功同步答卷 {response_id or '（无编号）'}: {filtered_data['title']}")
+
+                except ValueError as e:
+                    logger.warning(f"跳过无效答卷 {record.get('responseId')}: {e}")
+                    skip_count += 1
+
+                except Exception as e:
+                    logger.error(f"同步答卷 {record.get('responseId')} 失败: {e}")
+                    error_count += 1
+
+            return jsonify({
+                "status": "completed",
+                "total": len(records),
+                "success": success_count,
+                "skipped": skip_count,
+                "error": error_count
+            }), 200
+
+        except Exception as e:
+            logger.error(f"同步 Tally 数据时发生错误: {str(e)}", exc_info=True)
             return jsonify({"error": str(e)}), 500
 
     @app.route("/api/tduck/fields", methods=["GET"])
@@ -818,6 +1092,25 @@ def create_app() -> Flask:
 
         except Exception as e:
             logger.error(f"获取问卷题目失败: {str(e)}", exc_info=True)
+            return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/tally/fields", methods=["GET"])
+    def get_tally_fields():
+        """
+        获取 Tally 表单字段定义
+
+        用于查看表单的题目 ID（随机短 ID，如 EKOE2N），
+        方便配置 config.json 中的 tally.field_ids。
+        """
+        try:
+            fields = tally_client.get_form_fields()
+            return jsonify({
+                "status": "success",
+                "fields": fields
+            }), 200
+
+        except Exception as e:
+            logger.error(f"获取表单字段失败: {str(e)}", exc_info=True)
             return jsonify({"error": str(e)}), 500
 
     @app.route("/test/halo", methods=["GET"])
@@ -904,6 +1197,19 @@ def create_app() -> Flask:
         except Exception as e:
             return jsonify({"error": str(e)}), 500
 
+    @app.route("/test/tally", methods=["GET"])
+    def test_tally_connection():
+        """测试 Tally API 连接"""
+        try:
+            fields = tally_client.get_form_fields()
+            return jsonify({
+                "status": "ok",
+                "message": f"成功连接到 Tally API，表单包含 {len(fields)} 个字段",
+                "form_id": tally_client.form_id
+            })
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
     @app.route("/api/scheduler/status", methods=["GET"])
     def get_scheduler_status():
         """
@@ -926,13 +1232,14 @@ def create_app() -> Flask:
         """
         手动触发一次同步
 
-        立即执行所有启用了定时同步的表单平台（tduck / 问卷星），
+        立即执行所有启用了定时同步的表单平台（tduck / 问卷星 / Tally），
         各平台函数内部会检查自身 enabled，未启用的平台直接跳过。
         """
         try:
-            from src.scheduler import sync_tduck_data, sync_wjx_data
+            from src.scheduler import sync_tduck_data, sync_wjx_data, sync_tally_data
             sync_tduck_data()
             sync_wjx_data()
+            sync_tally_data()
             return jsonify({
                 "status": "success",
                 "message": "同步任务已执行"
@@ -968,7 +1275,7 @@ def create_app() -> Flask:
                     "status": "success",
                     "message": "配置已重新加载",
                     "config_path": config.get_config_path(),
-                    "hint": "以下配置已更新：tduck.api_key, halo.api_token 等"
+                    "hint": "以下配置已更新：tduck.api_key, wjx.api_key, tally.api_key, halo.api_token 等"
                 })
             else:
                 return jsonify({
@@ -982,16 +1289,16 @@ def create_app() -> Flask:
     @app.route("/api/config/platform", methods=["POST"])
     def switch_platform():
         """
-        切换表单平台（tduck / 问卷星严格二选一）
+        切换表单平台（tduck / 问卷星 / Tally 严格互斥）
 
         将所选平台的 enabled 标记写入 config.json 并热更新：
-        - 所选平台启用，另一个平台自动禁用
+        - 所选平台启用，其他平台自动禁用
         - 被禁用平台的 Webhook 将返回 403
         - 只修改 enabled 标记，不触碰 api_key 等敏感配置
 
         使用方法：
         POST /api/config/platform
-        Body: {"platform": "tduck" | "wjx"}
+        Body: {"platform": "tduck" | "wjx" | "tally"}
         """
         # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
         from src.config import config as current_config
@@ -1000,8 +1307,8 @@ def create_app() -> Flask:
             body = request.get_json(silent=True) or {}
             platform = body.get("platform")
 
-            if platform not in ("tduck", "wjx"):
-                return jsonify({"error": "无效的平台，仅支持 tduck 或 wjx"}), 400
+            if platform not in ("tduck", "wjx", "tally"):
+                return jsonify({"error": "无效的平台，仅支持 tduck、wjx 或 tally"}), 400
 
             config_path = current_config.get_config_path()
             if not config_path:
@@ -1010,9 +1317,10 @@ def create_app() -> Flask:
             with open(config_path, "r", encoding="utf-8") as f:
                 raw = json.load(f)
 
-            # 互斥启用：所选平台启用，另一个禁用（setdefault 兼容配置段缺失的情况）
+            # 互斥启用：所选平台启用，其他禁用（setdefault 兼容配置段缺失的情况）
             raw.setdefault("tduck", {})["enabled"] = (platform == "tduck")
             raw.setdefault("wjx", {})["enabled"] = (platform == "wjx")
+            raw.setdefault("tally", {})["enabled"] = (platform == "tally")
 
             # 先写临时文件再原子替换，防止中途崩溃损坏配置文件
             tmp_path = config_path + ".tmp"
@@ -1029,6 +1337,7 @@ def create_app() -> Flask:
                 "platform": platform,
                 "tduck_enabled": current_config.tduck.get("enabled", True),
                 "wjx_enabled": current_config.wjx.get("enabled", False),
+                "tally_enabled": current_config.tally.get("enabled", False),
                 "config_path": config_path
             })
         except Exception as e:
@@ -1163,7 +1472,7 @@ def create_app() -> Flask:
                 return jsonify({"error": "配置热更新失败"}), 500
 
             # 定时同步配置变化时重排调度任务，无需重启
-            if any(k.startswith(("tduck.sync.", "wjx.sync.")) for k in updates):
+            if any(k.startswith(("tduck.sync.", "wjx.sync.", "tally.sync.")) for k in updates):
                 from src.scheduler import reschedule_jobs
                 reschedule_jobs()
 
@@ -1209,6 +1518,15 @@ def create_app() -> Flask:
                     "sync_enabled": current_config.wjx.get("sync", {}).get("enabled", False),
                     "sync_interval": current_config.wjx.get("sync", {}).get("interval_minutes", 5)
                 },
+                "tally": {
+                    "enabled": current_config.tally.get("enabled", False),
+                    "base_url": current_config.tally.get("base_url"),
+                    "form_id": current_config.tally.get("form_id"),
+                    "has_api_key": bool(current_config.tally.get("api_key")),
+                    "field_ids": current_config.tally.get("field_ids", {}),
+                    "sync_enabled": current_config.tally.get("sync", {}).get("enabled", False),
+                    "sync_interval": current_config.tally.get("sync", {}).get("interval_minutes", 5)
+                },
                 "halo": {
                     "enabled": current_config.halo.get("enabled", False),
                     "api_url": current_config.halo.get("api_url"),
@@ -1225,6 +1543,12 @@ def create_app() -> Flask:
                 },
                 "content_filter": {
                     "replace_mode": current_config.content_filter.get("replace_mode", True)
+                },
+                "attachment": {
+                    "enabled": current_config.attachment.get("enabled", False),
+                    "save_dir": current_config.attachment.get("save_dir"),
+                    "max_size_mb": current_config.attachment.get("max_size_mb"),
+                    "timeout": current_config.attachment.get("timeout")
                 }
             })
         except Exception as e:
@@ -1236,15 +1560,15 @@ def create_app() -> Flask:
         获取表单平台字段定义与映射建议（字段同步功能）
 
         Query Parameters:
-        - platform: tduck / wjx，缺省自动取当前启用的平台
-          （双启用/双禁用时默认 tduck，与前端 getCurrentPlatform() 一致）
+        - platform: tduck / wjx / tally，缺省自动取当前启用的平台
+          （多启用/全禁用时默认 tduck，与前端 getCurrentPlatform() 一致）
 
         返回:
         {
             "platform": "tduck",
             "fields": [{"value", "label", "type"}],    # 平台字段定义
-            "mapping": {"class", "name", "content"},   # 当前 config 中的映射（可为 null）
-            "suggested": {"class", "name", "content"}  # 按 label 关键词的自动建议
+            "mapping": {"class", "name", "content", "category", "attachment"},   # 当前 config 中的映射（可为 null）
+            "suggested": {"class", "name", "content", "category", "attachment"}  # 按 label 关键词的自动建议
         }
 
         字段拉取失败时返回 200 + {"status": "error", "message"}，
@@ -1256,15 +1580,17 @@ def create_app() -> Flask:
         platform = request.args.get("platform") or get_current_platform_name(current_config)
 
         try:
-            if platform not in ("tduck", "wjx"):
-                return jsonify({"error": "无效的平台，仅支持 tduck 或 wjx"}), 400
+            if platform not in ("tduck", "wjx", "tally"):
+                return jsonify({"error": "无效的平台，仅支持 tduck、wjx 或 tally"}), 400
 
             from src.services.field_sync import build_wjx_field_list, suggest_field_mapping
 
             if platform == "tduck":
                 fields = tduck_client.get_form_fields()
-            else:
+            elif platform == "wjx":
                 fields = build_wjx_field_list(wjx_client.get_form_info())
+            else:
+                fields = tally_client.get_form_fields()
 
             field_ids = current_config.get(platform, {}).get("field_ids", {}) or {}
 
@@ -1276,6 +1602,8 @@ def create_app() -> Flask:
                     "class": field_ids.get("class") or None,
                     "name": field_ids.get("name") or None,
                     "content": field_ids.get("content") or None,
+                    "category": field_ids.get("category") or None,
+                    "attachment": field_ids.get("attachment") or None,
                 },
                 "suggested": suggest_field_mapping(fields),
             }), 200
@@ -1386,10 +1714,13 @@ def main():
     from src.scheduler import start_scheduler
     start_scheduler()
 
-    print(f"[启动] 校园墙同步服务正在启动...")
+    from src import __version__
+    print(f"[启动] 校园墙同步服务 v{__version__} 正在启动...")
     print(f"[启动] 监听地址: http://{host}:{port}")
     print(f"[启动] 管理后台: http://{host}:{port}/admin/")
     print(f"[启动] tduck Webhook: http://{host}:{port}/webhook/tduck")
+    print(f"[启动] wjx Webhook: http://{host}:{port}/webhook/wjx")
+    print(f"[启动] Tally Webhook: http://{host}:{port}/webhook/tally")
     print(f"[启动] 健康检查: http://{host}:{port}/health")
     print(f"[启动] 投稿列表: http://{host}:{port}/api/posts")
 

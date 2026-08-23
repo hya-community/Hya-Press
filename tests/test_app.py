@@ -427,3 +427,104 @@ class TestSchedulerRun:
         assert response.status_code == 200
         mock_tduck.assert_called_once()
         mock_wjx.assert_called_once()
+
+class TestDeletePostAPI:
+    """测试删除投稿 API"""
+
+    @pytest.fixture
+    def delete_app(self, temp_config, reset_config, reset_database):
+        """组装带临时配置/数据库的应用"""
+        from src.app import create_app
+
+        app = create_app()
+        app.testing = True
+        return app
+
+    def create_post(self, client, **extra):
+        """通过 /api/posts/create 创建一条投稿，返回 post 数据"""
+        resp = client.post("/api/posts/create", json={
+            "title": "测试投稿",
+            "content": "测试内容",
+            "class_name": "高一(1)班",
+            "user_name": "小明",
+            **extra,
+        })
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        data = resp.get_json()
+        assert data["status"] == "success"
+        return data["post"]
+
+    def test_delete_success(self, delete_app, temp_config):
+        """测试删除存在的投稿"""
+        with delete_app.test_client() as client:
+            post = self.create_post(client)
+            resp = client.post(f"/api/posts/{post['id']}/delete")
+
+            assert resp.status_code == 200
+            data = resp.get_json()
+            assert data["status"] == "success"
+            assert data["deleted_files"] == []
+
+            # 删除后详情返回 404
+            detail = client.get(f"/api/posts/{post['id']}")
+            assert detail.status_code == 404
+
+    def test_delete_not_found(self, delete_app):
+        """测试删除不存在的投稿返回 404"""
+        with delete_app.test_client() as client:
+            resp = client.post("/api/posts/99999/delete")
+
+            assert resp.status_code == 404
+            assert resp.get_json()["error"] == "投稿不存在"
+
+    def test_delete_cleans_local_attachment_files(self, delete_app, temp_config):
+        """测试删除投稿时同时清理本地附件文件"""
+        from src.database import get_session
+        from src.models import Post
+        from src.services.attachment_downloader import get_save_dir
+
+        save_dir = get_save_dir()
+        filename = "a1b2c3d4-photo.jpg"
+        fake_file = save_dir / filename
+        fake_file.write_bytes(b"x")
+
+        with delete_app.test_client() as client:
+            post = self.create_post(client)
+            # 直接给该投稿附加附件元信息（模拟已下载的附件）
+            session = get_session()
+            db_post = session.query(Post).filter(Post.id == post["id"]).first()
+            db_post.attachments = [{
+                "name": filename,
+                "path": filename,
+                "url": "https://example.com/photo.jpg",
+                "size": 1,
+            }]
+            session.commit()
+
+            resp = client.post(f"/api/posts/{post['id']}/delete")
+
+        assert resp.status_code == 200
+        assert resp.get_json()["deleted_files"] == [filename]
+        assert not fake_file.exists()
+
+    def test_delete_missing_attachment_file_tolerated(self, delete_app, temp_config):
+        """测试附件文件已不存在时删除仍成功"""
+        from src.database import get_session
+        from src.models import Post
+
+        with delete_app.test_client() as client:
+            post = self.create_post(client)
+            session = get_session()
+            db_post = session.query(Post).filter(Post.id == post["id"]).first()
+            db_post.attachments = [{
+                "name": "gone.jpg",
+                "path": "deadbeef-gone.jpg",
+                "url": "https://example.com/gone.jpg",
+                "size": 1,
+            }]
+            session.commit()
+
+            resp = client.post(f"/api/posts/{post['id']}/delete")
+
+        assert resp.status_code == 200
+        assert resp.get_json()["deleted_files"] == []

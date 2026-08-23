@@ -50,7 +50,9 @@ def temp_config():
                 "field_ids": {
                     "class": "input1773416359370",
                     "name": "input1773416363353",
-                    "content": "textarea1773416364971"
+                    "content": "textarea1773416364971",
+                    "category": "input1773416365000",
+                    "attachment": "input1773416365001"
                 },
                 "sync": {
                     "enabled": True,
@@ -65,7 +67,26 @@ def temp_config():
                 "field_ids": {
                     "class": "q1",
                     "name": "q2",
-                    "content": "q3"
+                    "content": "q3",
+                    "category": "q4",
+                    "attachment": "q5"
+                },
+                "sync": {
+                    "enabled": True,
+                    "interval_minutes": 5
+                }
+            },
+            "tally": {
+                "enabled": True,
+                "api_key": "test_tally_api_key",
+                "base_url": "https://api.tally.so",
+                "form_id": "mXy3Z1",
+                "field_ids": {
+                    "class": "question_1",
+                    "name": "question_2",
+                    "content": "question_3",
+                    "category": "question_4",
+                    "attachment": "question_5"
                 },
                 "sync": {
                     "enabled": True,
@@ -79,6 +100,12 @@ def temp_config():
             },
             "content_filter": {
                 "replace_mode": True
+            },
+            "attachment": {
+                "enabled": False,
+                "save_dir": os.path.join(tmpdir, "uploads"),
+                "max_size_mb": 20,
+                "timeout": 15
             }
         }
 

@@ -6,7 +6,7 @@
 - build_wjx_field_list(): 把问卷星问卷题目信息转换为标准字段列表
   （与 tduck 的 get_form_fields() 返回结构对齐）
 - suggest_field_mapping(): 根据字段 label 关键词自动猜测角色映射
-  （class=班级 / name=姓名 / content=投稿内容）
+  （class=班级 / name=姓名 / content=投稿内容 / category=投稿栏目 / attachment=附件）
 
 字段映射保存由 /api/config/update 写入 config.json 的 field_ids 并热更新，
 解析器（hooks/questionnaire_parser.py / hooks/wjx_parser.py）每次解析时
@@ -66,6 +66,8 @@ def suggest_field_mapping(fields: List[Dict[str, Any]]) -> Dict[str, Optional[st
     - name:  优先 label 含「姓名」或「名字」且不含「微信」「昵称」的真名；
              否则回退到 label 含「名字」或「昵称」的字段
     - content: label 含「内容」「投稿」「留言」「正文」之一
+    - category: label 含「栏目」「分类」「板块」「类别」之一
+    - attachment: label 含「附件」「图片」「照片」「文件」「上传」之一
 
     一个字段只能被一个角色使用；无匹配的角色留空（null）。
 
@@ -73,10 +75,13 @@ def suggest_field_mapping(fields: List[Dict[str, Any]]) -> Dict[str, Optional[st
         fields: 标准字段列表（[{value, label, type}]）
 
     Returns:
-        {"class": value | None, "name": value | None, "content": value | None}
+        {"class": value | None, "name": value | None, "content": value | None,
+         "category": value | None, "attachment": value | None}
     """
     # 按优先级收集每个角色的候选字段，同角色内保持字段顺序
-    candidates: Dict[str, List[str]] = {"class": [], "name": [], "content": []}
+    candidates: Dict[str, List[str]] = {
+        "class": [], "name": [], "content": [], "category": [], "attachment": []
+    }
     name_fallback: List[str] = []  # 昵称类字段，仅在无真名时使用
 
     for field in fields:
@@ -97,14 +102,23 @@ def suggest_field_mapping(fields: List[Dict[str, Any]]) -> Dict[str, Optional[st
         elif "名字" in label or "昵称" in label:
             name_fallback.append(value)
 
+        # 投稿栏目（优先级高于投稿内容：避免「投稿栏目」这类含「投稿」的标签被误判为内容）
+        if any(kw in label for kw in ("栏目", "分类", "板块", "类别")):
+            candidates["category"].append(value)
         # 投稿内容
-        if any(kw in label for kw in ("内容", "投稿", "留言", "正文")):
+        elif any(kw in label for kw in ("内容", "投稿", "留言", "正文")):
             candidates["content"].append(value)
 
-    used: set = set()
-    result: Dict[str, Optional[str]] = {"class": None, "name": None, "content": None}
+        # 附件（图片/文件上传）
+        if any(kw in label for kw in ("附件", "图片", "照片", "文件", "上传")):
+            candidates["attachment"].append(value)
 
-    for role in ("class", "name", "content"):
+    used: set = set()
+    result: Dict[str, Optional[str]] = {
+        "class": None, "name": None, "content": None, "category": None, "attachment": None
+    }
+
+    for role in ("class", "name", "content", "category", "attachment"):
         for value in candidates[role]:
             if value in used:
                 continue

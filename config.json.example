@@ -1,7 +1,7 @@
 {
     "_comment": "配置文件说明：请复制此文件为 config.json 并填写实际值",
     "_hot_reload": "支持热更新：修改后调用 POST /api/config/reload 即可生效（无需重启服务）",
-    "_hot_reload_supported": "支持热更新的配置：tduck.api_key, wjx.api_key, halo.api_token, tduck.field_ids, wjx.field_ids, review.*, content_filter.*",
+    "_hot_reload_supported": "支持热更新的配置：tduck.api_key, wjx.api_key, tally.api_key, halo.api_token, tduck.field_ids, wjx.field_ids, tally.field_ids, review.*, content_filter.*, attachment.*",
     "_hot_reload_not_supported": "不支持热更新（需重启）：database.path, app.host, app.port",
 
     "app": {
@@ -33,7 +33,9 @@
         "field_ids": {
             "class": "input1773416359370",
             "name": "input1773416363353",
-            "content": "textarea1773416364971"
+            "content": "textarea1773416364971",
+            "category": "",
+            "attachment": ""
         },
         "sync": {
             "enabled": true,
@@ -49,7 +51,27 @@
         "field_ids": {
             "class": "q1",
             "name": "q2",
-            "content": "q3"
+            "content": "q3",
+            "category": "",
+            "attachment": ""
+        },
+        "sync": {
+            "enabled": true,
+            "interval_minutes": 5
+        }
+    },
+
+    "tally": {
+        "enabled": false,
+        "api_key": "YOUR-TALLY-API-KEY",
+        "base_url": "https://api.tally.so",
+        "form_id": "YOUR-FORM-ID",
+        "field_ids": {
+            "class": "question_1",
+            "name": "question_2",
+            "content": "question_3",
+            "category": "",
+            "attachment": ""
         },
         "sync": {
             "enabled": true,
@@ -65,5 +87,12 @@
 
     "content_filter": {
         "replace_mode": true
+    },
+
+    "attachment": {
+        "enabled": false,
+        "save_dir": "data/uploads",
+        "max_size_mb": 20,
+        "timeout": 15
     }
 }

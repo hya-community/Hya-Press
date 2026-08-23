@@ -15,6 +15,8 @@
     "submit_address": "提交地点",
     "submit_time": "提交时间",
     "tags": ["标签1", "标签2"],
+    "category": "投稿栏目（如 表白墙/失物招领）",
+    "attachments": ["附件URL或原始值列表"],
     "tduck_id": 123,
     "tduck_serial": 4
 }
@@ -86,6 +88,9 @@ def get_field_ids() -> Dict[str, str]:
         "class": field_ids.get("class") or FIELD_CLASS_DEFAULT,
         "name": field_ids.get("name") or FIELD_NAME_DEFAULT,
         "content": field_ids.get("content") or FIELD_CONTENT_DEFAULT,
+        # 栏目/附件可选：空串或未配置时归一化为 None，解析器跳过提取
+        "category": field_ids.get("category") or None,
+        "attachment": field_ids.get("attachment") or None,
     }
 
 
@@ -162,6 +167,20 @@ def parse_questionnaire(raw_data: Dict[str, Any]) -> Dict[str, Any]:
     class_name = form_data.get(field_ids["class"], "").strip() or None
     user_name = form_data.get(field_ids["name"], "").strip() or None
 
+    # 提取投稿栏目（可选，表单中"投稿栏目"题，如 表白墙/失物招领）
+    category = None
+    if field_ids.get("category"):
+        category = _safe_str(form_data.get(field_ids["category"]))
+
+    # 提取附件（可选，表单中"附件上传"题，保留原始值交给下载服务处理）
+    attachments = []
+    if field_ids.get("attachment"):
+        raw_att = form_data.get(field_ids["attachment"])
+        if isinstance(raw_att, str):
+            raw_att = raw_att.strip()
+        if raw_att not in (None, ""):
+            attachments = raw_att if isinstance(raw_att, list) else [raw_att]
+
     # 提取微信用户信息（安全处理，字段可能不存在或格式异常）
     # 这种设计可能并非必须，所以此处以注释的方式保留简洁版代码
     # wx_info = raw_data.get("wxUserInfo", {})
@@ -202,10 +221,16 @@ def parse_questionnaire(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         serial = raw_data.get("serialNumber", "")
         title = f"投稿-{serial or submit_time or '未知'}"
 
+    # 栏目前缀：标题变为「【栏目】班级-姓名投稿」
+    if category:
+        title = f"【{category}】{title}"
+
     # 提取标签（可选，可以根据班级自动分类）
     tags = []
     if class_name:
         tags.append(class_name)
+    if category:
+        tags.append(category)
 
     # ========================================
     # 返回结构化数据
@@ -222,6 +247,8 @@ def parse_questionnaire(raw_data: Dict[str, Any]) -> Dict[str, Any]:
         "submit_address": submit_address,
         "submit_time": submit_time,
         "tags": tags,
+        "category": category,
+        "attachments": attachments,
         "tduck_id": raw_data.get("id"),
         "tduck_serial": raw_data.get("serialNumber"),
         "raw_data": raw_data,
@@ -327,3 +354,5 @@ if __name__ == "__main__":
     print(f"  提交地点: {result['submit_address']}")
     print(f"  提交时间: {result['submit_time']}")
     print(f"  标签: {result['tags']}")
+    print(f"  栏目: {result['category']}")
+    print(f"  附件: {result['attachments']}")

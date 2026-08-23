@@ -245,3 +245,71 @@ class TestQuestionnaireParser:
         result = parse_questionnaire(test_data)
 
         assert result["wx_openid"] == "userinfo-openid"
+
+
+class TestCategoryAndAttachments:
+    """测试投稿栏目与附件字段提取（可选角色，未配置时跳过）"""
+
+    # 注入含栏目/附件 ID 的字段映射（项目 config.json 未配置这两个角色时也能测试）
+    EXTRA_FIELD_IDS = {
+        **_FIELD_IDS,
+        "category": "input1773416365000",
+        "attachment": "input1773416365001",
+    }
+
+    def test_parse_with_category(self, monkeypatch):
+        """测试有栏目时：标题【栏目】前缀、category 值、tags 含栏目"""
+        import src.hooks.questionnaire_parser as qp
+        monkeypatch.setattr(qp, "get_field_ids", lambda: self.EXTRA_FIELD_IDS)
+        test_data = make_webhook_data(**{"input1773416365000": "表白墙"})
+
+        result = parse_questionnaire(test_data)
+
+        assert result["title"] == "【表白墙】高一十三班-小明的投稿"
+        assert result["category"] == "表白墙"
+        assert "表白墙" in result["tags"]
+
+    def test_parse_without_category(self):
+        """测试未配置栏目字段时：无前缀、category None"""
+        result = parse_questionnaire(make_webhook_data())
+
+        assert result["title"] == "高一十三班-小明的投稿"
+        assert result["category"] is None
+
+    def test_parse_attachment_string(self, monkeypatch):
+        """测试附件为字符串时包装为列表"""
+        import src.hooks.questionnaire_parser as qp
+        monkeypatch.setattr(qp, "get_field_ids", lambda: self.EXTRA_FIELD_IDS)
+        test_data = make_webhook_data(**{"input1773416365001": "https://example.com/a.jpg"})
+
+        result = parse_questionnaire(test_data)
+
+        assert result["attachments"] == ["https://example.com/a.jpg"]
+
+    def test_parse_attachment_list(self, monkeypatch):
+        """测试附件为列表时原样保留"""
+        import src.hooks.questionnaire_parser as qp
+        monkeypatch.setattr(qp, "get_field_ids", lambda: self.EXTRA_FIELD_IDS)
+        test_data = make_webhook_data(**{
+            "input1773416365001": ["https://example.com/a.jpg", "https://example.com/b.png"],
+        })
+
+        result = parse_questionnaire(test_data)
+
+        assert result["attachments"] == ["https://example.com/a.jpg", "https://example.com/b.png"]
+
+    def test_parse_empty_attachment_value(self, monkeypatch):
+        """测试附件值为空字符串时跳过"""
+        import src.hooks.questionnaire_parser as qp
+        monkeypatch.setattr(qp, "get_field_ids", lambda: self.EXTRA_FIELD_IDS)
+        test_data = make_webhook_data(**{"input1773416365001": ""})
+
+        result = parse_questionnaire(test_data)
+
+        assert result["attachments"] == []
+
+    def test_parse_without_attachment(self):
+        """测试未配置附件字段时：attachments 为空列表"""
+        result = parse_questionnaire(make_webhook_data())
+
+        assert result["attachments"] == []

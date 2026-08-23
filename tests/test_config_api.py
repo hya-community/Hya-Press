@@ -192,7 +192,8 @@ class TestConfigFields:
         assert data["mapping"]["name"] == "input1773416363353"
         assert data["mapping"]["content"] == "textarea1773416364971"
         # 自动建议：姓名优先于微信昵称
-        assert data["suggested"] == {"class": "input1", "name": "input3", "content": "textarea1"}
+        assert data["suggested"] == {"class": "input1", "name": "input3", "content": "textarea1",
+                                     "category": None, "attachment": None}
 
     @patch("src.app.TduckClient.get_form_fields")
     def test_fields_failure_returns_error_status(self, mock_get_form_fields, config_app):
@@ -227,7 +228,8 @@ class TestConfigFields:
             {"value": "q2", "label": "您的姓名", "type": "3"},
             {"value": "q3", "label": "投稿内容", "type": "4"},
         ]
-        assert data["suggested"] == {"class": "q1", "name": "q2", "content": "q3"}
+        assert data["suggested"] == {"class": "q1", "name": "q2", "content": "q3",
+                                     "category": None, "attachment": None}
 
     def test_fields_invalid_platform(self, config_app):
         """测试非法平台返回 400"""
