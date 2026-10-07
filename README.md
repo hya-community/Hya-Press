@@ -1,10 +1,60 @@
-# Hya-Press 校园墙同步服务 v1.0.2
+# Hya-Press 校园墙同步服务 v1.0.3
 基于ic-horizon-os的campus-wall-sync
 将 表单平台API 表单收到的投稿自动存入数据库，支持人工/AI 审核。
 
 支持的表单平台：**tduck / 问卷星 (wjx) / Tally**（三选一启用）。
 
 ## 版本更新信息
+
+### v1.0.3
+
+- **新增 HyaPress 本地目录功能**：在系统文档目录（`~/Documents`）下自动创建
+  `HyaPress` 文件夹（可通过 `hyapress.base_dir` 自定义），目录结构如下：
+
+  ```markdown
+  HyaPress
+  ├── OutPut
+  │   └── 2026-W41        # 导出的投稿 .md（以周为区分的日期）
+  └── Saved
+      └── 2026-W41        # 附件归档（以周为区分的日期）
+  ```
+
+- **新增附件归档**：附件下载成功后，自动按「班级+姓名+栏目+投稿时间」重命名，
+  整理到 `HyaPress/Saved/<周>/`（原名文件仍保留在 `data/uploads/` 供后台预览，
+  同名文件自动追加序号，归档路径写入附件元信息 `saved_path`）
+- **新增投稿导出**：`POST /api/hyapress/export` 将投稿导出为 `.md` 到
+  `HyaPress/OutPut/<周>/`，每条投稿一个区块，区块之间以分隔符与换行区分：
+
+  ```markdown
+  ***班级*** *姓名* **栏目**
+   正文
+  ---
+  ```
+
+- **栏目使用 A/B/C/D 区分**：栏目值为字母（A-D）时直接使用；为栏目名称时按
+  `hyapress.categories`（字母→栏目名映射，可在 config.json 修改）反向查找为字母；
+  未映射的栏目保留原值，空栏目显示为 `?`
+- **新增动态字段更新**：`POST /api/config/fields/sync` 一键拉取平台最新字段定义，
+  自动重新匹配并保存字段映射（无建议的角色保留原值），表单题目变化后无需手动逐项修改，
+  管理后台「表单字段同步」卡片新增「一键同步」按钮；
+  同步到栏目字段后自动更新栏目字母映射（A/B/C/D）：
+  ① 优先取表单接口返回的栏目题选项顺序（Tally 会额外请求完整表单定义获取选项）；
+  ② 表单接口不含选项时，按已入库投稿的栏目值首次出现顺序推断；
+  映射写入 `hyapress.categories` 并实时反映在管理后台「栏目字母映射」中，
+  供导出与附件归档使用
+- **新增 HyaPress 信息接口**：`GET /api/hyapress/info` 返回目录路径、当前周文件夹、
+  文件计数与栏目字母映射；管理后台配置页新增「HyaPress 导出」卡片
+- **投稿界面附件查看增强**：投稿详情中每个附件显示文件名；图片附件直接预览
+  （点击可放大查看），压缩包附件可在线预览内容清单（仅限 zip / tar 系，
+  新接口 `GET /api/posts/attachment/archive-list`），其他类型提供下载链接
+- **投稿界面批量操作**：投稿列表支持勾选后批量同步到 Halo、批量拒绝、批量删除
+  （新接口 `POST /api/posts/batch-reject` / `POST /api/posts/batch-delete`，
+  批量删除同样会清理本地附件文件）
+- **修复附件下载被 SSRF 防护误拒**：代理工具（Clash 等）的 fake-ip DNS 会把公网域名
+  解析到 `198.18.0.0/15` 保留网段，新版 Python 将其判定为内网地址，导致附件下载被拒。
+  新增配置 `attachment.private_ip_passthrough`（内网网段白名单，CIDR 列表），
+  默认放行 `198.18.0.0/15`；真实内网网段（192.168/10/172.16 等）仍会被拦截
+- 配置热更新支持扩展：`hyapress.enabled` / `hyapress.base_dir`
 
 ### v1.0.2
 
@@ -162,7 +212,18 @@ cp config.json.example config.json
         "enabled": false,          // 启用附件下载到本地
         "save_dir": "data/uploads",// 保存目录（相对路径基于项目根）
         "max_size_mb": 20,         // 单个附件大小上限（MB）
-        "timeout": 15              // 下载超时（秒）
+        "timeout": 15,             // 下载超时（秒）
+        "private_ip_passthrough": ["198.18.0.0/15"]  // SSRF 白名单网段（代理 fake-ip DNS 场景）
+    },
+    "hyapress": {
+        "enabled": true,           // 启用 HyaPress 归档与导出
+        "base_dir": "",            // HyaPress 根目录，留空 = 文档目录/HyaPress
+        "categories": {            // 栏目字母映射（字母→栏目名）
+            "A": "表白墙",
+            "B": "失物招领",
+            "C": "社团活动",
+            "D": "其他"
+        }
     }
 }
 ```
@@ -262,6 +323,43 @@ python -m src.app
   数据库以 JSON 列表保存元信息，管理后台投稿详情经 `/uploads/` 路由预览图片
 - 未配置栏目/附件角色或值为空时自动跳过，不影响正常投稿
 
+### HyaPress 归档与导出
+
+服务会在文档目录（`~/Documents`，可用 `hyapress.base_dir` 自定义）下自动创建 `HyaPress` 文件夹：
+
+- **附件归档（Saved）**：附件下载成功后，自动按「班级+姓名+栏目+投稿时间」重命名
+  （如 `高一十三班小明A20260307_141502.jpg`），整理到 `Saved/<周>/`，
+  周文件夹以 ISO 周编号命名（如 `2026-W41`），同名文件自动追加序号
+- **投稿导出（OutPut）**：调用 `POST /api/hyapress/export` 导出投稿为 `.md`，
+  投稿按归属周分组，每周一个文件；导出格式（每条投稿一个区块，区块之间以分隔符与换行区分）：
+
+  ```markdown
+  ***班级*** *姓名* **栏目**
+   正文
+  ---
+  ```
+
+- **栏目 ABCD 区分**：栏目值为 A-D 字母时直接使用；为栏目名称时按 `hyapress.categories`
+  映射为字母；未映射的栏目保留原值，空栏目显示为 `?`
+- 导出与归档可通过 `hyapress.enabled = false` 关闭；管理后台配置页提供「HyaPress 导出」卡片
+
+### 动态字段更新
+
+表单平台增删/修改题目后，无需手动逐项修改映射：
+
+```bash
+# 拉取当前平台最新字段，自动重新匹配并保存字段映射（立即生效）
+curl -X POST http://localhost:5000/api/config/fields/sync
+
+# 指定平台
+curl -X POST http://localhost:5000/api/config/fields/sync \
+     -H "Content-Type: application/json" \
+     -d '{"platform": "tally"}'
+```
+
+- 某角色没有匹配建议时保留原值，不会误清空手动配置
+- 管理后台「表单字段同步」卡片提供「一键同步」按钮
+
 ### 配置热更新
 
 修改配置后无需重启服务，调用 API 即可生效：
@@ -285,6 +383,7 @@ curl -X POST http://localhost:5000/api/config/reload
 - `review.*` - 审核配置
 - `content_filter.*` - 内容过滤配置
 - `attachment.*` - 附件下载配置（enabled/save_dir/max_size_mb/timeout）
+- `hyapress.enabled` / `hyapress.base_dir` - HyaPress 归档与导出配置
 
 **不支持热更新（需重启）：**
 - `database.path` - 数据库路径
@@ -300,6 +399,10 @@ curl -X POST http://localhost:5000/api/config/reload
 | `/api/posts` | GET | 获取投稿列表（支持分页、状态筛选） |
 | `/api/posts/<id>` | GET | 获取单条投稿详情 |
 | `/api/posts/<id>/reject` | POST | 拒绝投稿 |
+| `/api/posts/<id>/delete` | POST | 删除投稿（含本地附件清理） |
+| `/api/posts/batch-reject` | POST | 批量拒绝投稿 |
+| `/api/posts/batch-delete` | POST | 批量删除投稿（含本地附件清理） |
+| `/api/posts/attachment/archive-list` | GET | 压缩包附件内容预览（zip / tar 系） |
 | `/api/posts/sync-to-halo` | POST | 同步到 Halo（需启用 halo.enabled） |
 | `/api/posts/create` | POST | 手动创建投稿（测试用） |
 
@@ -327,6 +430,13 @@ curl -X POST http://localhost:5000/api/config/reload
 | `/api/tally/sync` | POST | 手动同步 Tally 历史答卷 |
 | `/api/tally/fields` | GET | 获取 Tally 表单字段定义 |
 
+### HyaPress 相关
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/hyapress/export` | POST | 导出投稿为 .md 到 `HyaPress/OutPut/<周>/` |
+| `/api/hyapress/info` | GET | 获取 HyaPress 目录信息（路径/周文件夹/计数/栏目字母映射） |
+
 ### 定时任务
 
 | 接口 | 方法 | 说明 |
@@ -340,6 +450,8 @@ curl -X POST http://localhost:5000/api/config/reload
 |------|------|------|
 | `/api/config/reload` | POST | 热更新配置（无需重启） |
 | `/api/config/info` | GET | 查看当前配置 |
+| `/api/config/fields` | GET | 获取字段定义与映射建议（含栏目选项与 ABCD 对应） |
+| `/api/config/fields/sync` | POST | 动态字段更新：拉取最新字段，自动更新映射与栏目 ABCD 对应 |
 
 ### 测试接口
 

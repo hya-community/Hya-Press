@@ -8,7 +8,53 @@ import pytest
 import tempfile
 import os
 import json
+from pathlib import Path
 from unittest.mock import patch
+
+
+# ========================================
+# 默认测试配置（CI / 全新 clone 环境）
+# ========================================
+# config.json 已被 gitignore，CI 等全新环境中不存在，而 src.config 在
+# 模块导入期就会加载配置并抛 FileNotFoundError，导致测试收集失败。
+# conftest 由 pytest 在任何测试模块之前导入，这里在导入期提供一份
+# 默认测试配置（不覆盖已有 CONFIG_PATH），保证无 config.json 也能收集运行。
+if not os.environ.get("CONFIG_PATH"):
+    _default_dir = Path(tempfile.gettempdir()) / "campus-wall-sync-test-config"
+    _default_dir.mkdir(parents=True, exist_ok=True)
+    _default_path = _default_dir / "config.json"
+    if not _default_path.exists():
+        _default_path.write_text(json.dumps({
+            "app": {"debug": False, "host": "0.0.0.0", "port": 5000, "log_level": "INFO"},
+            "database": {"path": str(_default_dir / "campus_wall.db"), "echo": False},
+            "halo": {"enabled": False, "api_url": "https://test-halo.com",
+                     "api_token": "test_token", "site_name": "test-site",
+                     "timeout": 30, "default_category": "", "default_tags": []},
+            "tduck": {"enabled": True, "api_key": "test_api_key",
+                      "base_url": "https://x.tduckcloud.com",
+                      "field_ids": {"class": "input1", "name": "input2",
+                                    "content": "textarea3", "category": "", "attachment": ""},
+                      "sync": {"enabled": False, "interval_minutes": 5}},
+            "wjx": {"enabled": False, "api_key": "test_wjx_api_key",
+                    "base_url": "https://www.wjx.cn/openapi/default.aspx", "activity": "5657754",
+                    "field_ids": {"class": "q1", "name": "q2", "content": "q3",
+                                  "category": "", "attachment": ""},
+                    "sync": {"enabled": False, "interval_minutes": 5}},
+            "tally": {"enabled": False, "api_key": "test_tally_api_key",
+                      "base_url": "https://api.tally.so", "form_id": "mXy3Z1",
+                      "field_ids": {"class": "q1", "name": "q2", "content": "q3",
+                                    "category": "", "attachment": ""},
+                      "sync": {"enabled": False, "interval_minutes": 5}},
+            "review": {"enable_ai_review": False, "ai_review_type": "openai",
+                       "openai_api_key": "test_key"},
+            "content_filter": {"replace_mode": True},
+            "attachment": {"enabled": False, "save_dir": str(_default_dir / "uploads"),
+                           "max_size_mb": 20, "timeout": 15},
+            "hyapress": {"enabled": True, "base_dir": str(_default_dir / "HyaPress"),
+                         "categories": {"A": "表白墙", "B": "失物招领",
+                                        "C": "社团活动", "D": "其他"}},
+        }, ensure_ascii=False, indent=4), encoding="utf-8")
+    os.environ["CONFIG_PATH"] = str(_default_path)
 
 
 @pytest.fixture
@@ -106,6 +152,16 @@ def temp_config():
                 "save_dir": os.path.join(tmpdir, "uploads"),
                 "max_size_mb": 20,
                 "timeout": 15
+            },
+            "hyapress": {
+                "enabled": True,
+                "base_dir": os.path.join(tmpdir, "HyaPress"),
+                "categories": {
+                    "A": "表白墙",
+                    "B": "失物招领",
+                    "C": "社团活动",
+                    "D": "其他"
+                }
             }
         }
 

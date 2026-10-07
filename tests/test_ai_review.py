@@ -169,19 +169,21 @@ class TestOpenAIReview:
             # 注意：当前代码默认不调用 OpenAI，需要手动启用
             # 此测试验证 mock 可以正确工作
 
-    @patch("openai.OpenAI")
-    def test_openai_api_mock(self, mock_openai_class):
-        """测试 OpenAI API mock"""
-        mock_client = Mock()
-        mock_response = Mock()
-        mock_response.choices = [Mock()]
-        mock_response.choices[0].message.content = '{"approved": true, "reason": "测试通过"}'
+    def test_openai_api_mock(self):
+        """测试 OpenAI API mock（openai 为可选依赖，未安装时跳过）"""
+        pytest.importorskip("openai", reason="需要可选依赖 openai（pip install openai）")
 
-        mock_client.chat.completions.create.return_value = mock_response
-        mock_openai_class.return_value = mock_client
+        with patch("openai.OpenAI") as mock_openai_class:
+            mock_client = Mock()
+            mock_response = Mock()
+            mock_response.choices = [Mock()]
+            mock_response.choices[0].message.content = '{"approved": true, "reason": "测试通过"}'
 
-        # 验证 mock 设置正确
-        assert mock_client is not None
+            mock_client.chat.completions.create.return_value = mock_response
+            mock_openai_class.return_value = mock_client
+
+            # 验证 mock 设置正确
+            assert mock_client is not None
 
 
 class TestReviewPrompt:

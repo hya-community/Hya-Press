@@ -75,6 +75,8 @@ CONFIG_UPDATE_WHITELIST = {
     "attachment.save_dir": "str",
     "attachment.max_size_mb": "int",
     "attachment.timeout": "int",
+    "hyapress.enabled": "bool",
+    "hyapress.base_dir": "str",
 }
 
 # 空字符串表示清除（has_* 状态回到未配置）的敏感键
@@ -613,6 +615,33 @@ def create_app() -> Flask:
             logger.error(f"拒绝投稿失败: {str(e)}")
             return jsonify({"error": str(e)}), 500
 
+    def _cleanup_post_attachment_files(post) -> List[str]:
+        """
+        清理投稿下载到本地的附件文件
+
+        供单条删除与批量删除复用，失败不阻断删除流程。
+
+        Returns:
+            成功清理的文件名列表
+        """
+        deleted_files = []
+        if not post.attachments:
+            return deleted_files
+        from src.services.attachment_downloader import get_save_dir
+        save_dir = get_save_dir()
+        for att in post.attachments or []:
+            path = att.get("path") if isinstance(att, dict) else None
+            if not path:
+                continue
+            try:
+                target = save_dir / path
+                if target.is_file():
+                    target.unlink()
+                    deleted_files.append(path)
+            except Exception as e:
+                logger.warning(f"删除附件文件失败: {path}: {e}")
+        return deleted_files
+
     @app.route("/api/posts/<int:post_id>/delete", methods=["POST"])
     def delete_post(post_id: int):
         """删除投稿（数据库记录 + 本地附件文件）"""
@@ -624,26 +653,12 @@ def create_app() -> Flask:
                 return jsonify({"error": "投稿不存在"}), 404
 
             # 清理该投稿下载到本地的附件文件（失败不阻断删除）
-            deleted_files = []
-            if post.attachments:
-                from src.services.attachment_downloader import get_save_dir
-                save_dir = get_save_dir()
-                for att in post.attachments or []:
-                    path = att.get("path") if isinstance(att, dict) else None
-                    if not path:
-                        continue
-                    try:
-                        target = save_dir / path
-                        if target.is_file():
-                            target.unlink()
-                            deleted_files.append(path)
-                    except Exception as e:
-                        logger.warning(f"删除附件文件失败: {path}: {e}")
+            deleted_files = _cleanup_post_attachment_files(post)
 
             session.delete(post)
             session.commit()
 
-            logger.info(f"投稿 {post_id} 已删除（清理附件文件 {len(deleted_files)} 个）")
+            logger.info(f"投稿 {post_id} 已删除（清理附件文件 {deleted_files} 个）")
             return jsonify({
                 "status": "success",
                 "message": "投稿已删除",
@@ -653,6 +668,152 @@ def create_app() -> Flask:
         except Exception as e:
             logger.error(f"删除投稿失败: {str(e)}")
             return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/posts/batch-reject", methods=["POST"])
+    def batch_reject_posts():
+        """
+        批量拒绝投稿（标记为 rejected）
+
+        Request Body:
+        {
+            "post_ids": [1, 2, 3]   // 必填，要拒绝的投稿 ID 列表
+        }
+        """
+        try:
+            body = request.get_json(silent=True) or {}
+            post_ids = body.get("post_ids")
+            if not isinstance(post_ids, list) or not post_ids:
+                return jsonify({"error": "post_ids 不能为空，需传入投稿 ID 数组"}), 400
+
+            session = get_session()
+            posts = session.query(Post).filter(Post.id.in_(post_ids)).all()
+            found_ids = {p.id for p in posts}
+
+            for post in posts:
+                if post.status != "rejected":
+                    post.status = "rejected"
+            session.commit()
+
+            logger.info(f"批量拒绝完成: {len(found_ids)}/{len(post_ids)} 条")
+            return jsonify({
+                "status": "success",
+                "message": f"已拒绝 {len(found_ids)} 条投稿",
+                "rejected": sorted(found_ids),
+                "missing": sorted(set(post_ids) - found_ids),
+            }), 200
+
+        except Exception as e:
+            logger.error(f"批量拒绝投稿失败: {str(e)}")
+            return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/posts/batch-delete", methods=["POST"])
+    def batch_delete_posts():
+        """
+        批量删除投稿（数据库记录 + 本地附件文件）
+
+        Request Body:
+        {
+            "post_ids": [1, 2, 3]   // 必填，要删除的投稿 ID 列表
+        }
+        """
+        try:
+            body = request.get_json(silent=True) or {}
+            post_ids = body.get("post_ids")
+            if not isinstance(post_ids, list) or not post_ids:
+                return jsonify({"error": "post_ids 不能为空，需传入投稿 ID 数组"}), 400
+
+            session = get_session()
+            posts = session.query(Post).filter(Post.id.in_(post_ids)).all()
+            found_ids = {p.id for p in posts}
+
+            deleted_files = 0
+            for post in posts:
+                # 清理该投稿下载到本地的附件文件（失败不阻断删除）
+                deleted_files += len(_cleanup_post_attachment_files(post))
+                session.delete(post)
+            session.commit()
+
+            logger.info(f"批量删除完成: {len(found_ids)}/{len(post_ids)} 条，清理附件 {deleted_files} 个")
+            return jsonify({
+                "status": "success",
+                "message": f"已删除 {len(found_ids)} 条投稿（清理附件 {deleted_files} 个）",
+                "deleted": sorted(found_ids),
+                "deleted_files": deleted_files,
+                "missing": sorted(set(post_ids) - found_ids),
+            }), 200
+
+        except Exception as e:
+            logger.error(f"批量删除投稿失败: {str(e)}")
+            return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/posts/attachment/archive-list", methods=["GET"])
+    def list_archive_contents():
+        """
+        压缩包附件内容预览
+
+        Query Parameters:
+        - path: 附件本地文件名（attachment 元信息中的 path 字段）
+
+        仅支持 zip（zipfile）与 tar/tar.gz/tgz/bz2（tarfile），
+        其他类型返回 400。最多返回前 200 个条目。
+
+        Returns:
+        {
+            "status": "success",
+            "name": "xxx.zip",
+            "total": 12,           // 条目总数
+            "truncated": false,    // 是否被截断
+            "entries": [{"name": "img/a.jpg", "size": 1024}, ...]  // 仅文件条目
+        }
+        """
+        from src.services.attachment_downloader import get_save_dir
+
+        try:
+            name = (request.args.get("path") or "").strip()
+            if not name or "/" in name or "\\" in name or ".." in name:
+                return jsonify({"error": "无效的附件路径"}), 400
+
+            save_dir = get_save_dir().resolve()
+            target = (save_dir / name).resolve()
+            if target != save_dir and save_dir not in target.parents:
+                return jsonify({"error": "无效的附件路径"}), 400
+            if not target.is_file():
+                return jsonify({"error": "附件文件不存在"}), 404
+
+            max_entries = 200
+            entries = []
+
+            lower = name.lower()
+            if lower.endswith(".zip"):
+                import zipfile
+                with zipfile.ZipFile(target) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        entries.append({"name": info.filename, "size": info.file_size})
+            elif lower.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz")):
+                import tarfile
+                with tarfile.open(target, "r:*") as tf:
+                    for member in tf.getmembers():
+                        if not member.isfile():
+                            continue
+                        entries.append({"name": member.name, "size": member.size})
+            else:
+                return jsonify({"error": "仅支持 zip / tar 压缩包的内容预览"}), 400
+
+            total = len(entries)
+            entries = sorted(entries, key=lambda e: e["name"])[:max_entries]
+            return jsonify({
+                "status": "success",
+                "name": name,
+                "total": total,
+                "truncated": total > max_entries,
+                "entries": entries,
+            }), 200
+
+        except Exception as e:
+            logger.warning(f"压缩包预览失败: {str(e)}")
+            return jsonify({"error": f"压缩包读取失败: {str(e)}"}), 400
 
     @app.route("/api/posts/sync-to-halo", methods=["POST"])
     def sync_to_halo():
@@ -1549,6 +1710,11 @@ def create_app() -> Flask:
                     "save_dir": current_config.attachment.get("save_dir"),
                     "max_size_mb": current_config.attachment.get("max_size_mb"),
                     "timeout": current_config.attachment.get("timeout")
+                },
+                "hyapress": {
+                    "enabled": current_config.hyapress.get("enabled", True),
+                    "base_dir": current_config.hyapress.get("base_dir") or "",
+                    "categories": current_config.hyapress.get("categories", {})
                 }
             })
         except Exception as e:
@@ -1583,7 +1749,13 @@ def create_app() -> Flask:
             if platform not in ("tduck", "wjx", "tally"):
                 return jsonify({"error": "无效的平台，仅支持 tduck、wjx 或 tally"}), 400
 
-            from src.services.field_sync import build_wjx_field_list, suggest_field_mapping
+            from src.services.field_sync import (
+                build_wjx_field_list,
+                build_category_letters,
+                build_category_letters_from_values,
+                extract_field_options,
+                suggest_field_mapping,
+            )
 
             if platform == "tduck":
                 fields = tduck_client.get_form_fields()
@@ -1593,6 +1765,21 @@ def create_app() -> Flask:
                 fields = tally_client.get_form_fields()
 
             field_ids = current_config.get(platform, {}).get("field_ids", {}) or {}
+            suggested = suggest_field_mapping(fields)
+
+            # 栏目字段的选项与「字母→栏目名」建议（栏目使用 ABCD 区分）；
+            # 表单接口不提供选项时，回退为按已入库投稿的栏目值推断
+            category_field = field_ids.get("category") or suggested.get("category")
+            category_letters = build_category_letters(fields, category_field)
+            if not category_letters and category_field:
+                session_fb = get_session()
+                cat_values = [
+                    row[0] for row in session_fb.query(Post.category)
+                    .filter(Post.category.isnot(None), Post.category != "")
+                    .order_by(Post.submit_time.asc(), Post.id.asc())
+                    .all()
+                ]
+                category_letters = build_category_letters_from_values(cat_values)
 
             return jsonify({
                 "status": "success",
@@ -1605,12 +1792,242 @@ def create_app() -> Flask:
                     "category": field_ids.get("category") or None,
                     "attachment": field_ids.get("attachment") or None,
                 },
-                "suggested": suggest_field_mapping(fields),
+                "suggested": suggested,
+                "categories": {
+                    "field": category_field,
+                    "letters": category_letters
+                    or (current_config.hyapress.get("categories", {}) or {}),
+                },
             }), 200
 
         except Exception as e:
             logger.warning(f"获取 {platform} 字段失败: {e}")
             return jsonify({"status": "error", "message": str(e)}), 200
+
+    @app.route("/api/config/fields/sync", methods=["POST"])
+    def sync_fields_dynamic():
+        """
+        动态字段更新：拉取平台最新字段并自动更新字段映射
+
+        表单平台增删/修改题目后，调用本接口即可让字段映射与最新表单保持一致，
+        无需手动逐项修改。流程：
+        1. 从当前启用平台（或请求指定的平台）拉取最新字段定义
+        2. 按字段标题关键词重新生成角色映射建议（班级/姓名/内容/栏目/附件）
+        3. 将建议写入 config.json 的 field_ids 并热更新，立即生效
+           （某角色无建议时保留原值，避免误清空手动配置）
+
+        使用方法：
+        POST /api/config/fields/sync
+        Body: {"platform": "tduck | wjx | tally"}（可选，缺省取当前启用平台）
+        """
+        # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
+        from src.config import config as current_config
+
+        platform = (request.get_json(silent=True) or {}).get("platform") \
+            or get_current_platform_name(current_config)
+
+        try:
+            if platform not in ("tduck", "wjx", "tally"):
+                return jsonify({"error": "无效的平台，仅支持 tduck、wjx 或 tally"}), 400
+
+            from src.services.field_sync import build_wjx_field_list, suggest_field_mapping
+
+            # 1. 拉取平台最新字段定义（失败时返回 200 + error 状态，前端可提示原因）
+            if platform == "tduck":
+                fields = tduck_client.get_form_fields()
+            elif platform == "wjx":
+                fields = build_wjx_field_list(wjx_client.get_form_info())
+            else:
+                fields = tally_client.get_form_fields()
+
+            # 2. 生成新的角色映射建议
+            suggested = suggest_field_mapping(fields)
+            field_ids = current_config.get(platform, {}).get("field_ids", {}) or {}
+            before = {
+                "class": field_ids.get("class") or None,
+                "name": field_ids.get("name") or None,
+                "content": field_ids.get("content") or None,
+                "category": field_ids.get("category") or None,
+                "attachment": field_ids.get("attachment") or None,
+            }
+
+            # 3. 栏目字段的 ABCD 对应：按栏目题选项顺序生成「字母→栏目名」映射，
+            #    写入 hyapress.categories（导出与附件归档使用同一映射）。
+            #    表单接口不提供选项时，回退为按已入库投稿的栏目值推断
+            from src.services.field_sync import (
+                build_category_letters,
+                build_category_letters_from_values,
+            )
+
+            category_field = suggested.get("category") or before.get("category")
+            new_letters = build_category_letters(fields, category_field)
+            if not new_letters and category_field:
+                session_fb = get_session()
+                cat_values = [
+                    row[0] for row in session_fb.query(Post.category)
+                    .filter(Post.category.isnot(None), Post.category != "")
+                    .order_by(Post.submit_time.asc(), Post.id.asc())
+                    .all()
+                ]
+                new_letters = build_category_letters_from_values(cat_values)
+
+            # 4. 写入 config.json（原子替换）：无建议的角色保留原值
+            config_path = current_config.get_config_path()
+            if not config_path:
+                return jsonify({"error": "未找到配置文件路径"}), 500
+
+            with open(config_path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+
+            platform_cfg = raw.setdefault(platform, {})
+            ids_node = platform_cfg.setdefault("field_ids", {})
+            updated = []
+            for role, value in suggested.items():
+                if value and value != before.get(role):
+                    ids_node[role] = value
+                    updated.append(f"{platform}.field_ids.{role}")
+                elif value and value == before.get(role):
+                    ids_node[role] = value
+
+            categories_node = {}
+            if new_letters:
+                hyapress_node = raw.setdefault("hyapress", {})
+                categories_node = dict(hyapress_node.get("categories", {}) or {})
+                categories_node.update(new_letters)
+                hyapress_node["categories"] = categories_node
+                updated.append("hyapress.categories")
+
+            tmp_path = config_path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(raw, f, ensure_ascii=False, indent=4)
+            os.replace(tmp_path, config_path)
+
+            if not current_config.reload():
+                return jsonify({"error": "配置热更新失败"}), 500
+
+            logger.info(f"动态字段更新完成: {platform}，字段 {len(fields)} 个，更新 {updated}")
+            return jsonify({
+                "status": "success",
+                "platform": platform,
+                "fields_count": len(fields),
+                "mapping": {
+                    "before": before,
+                    "after": {
+                        "class": suggested.get("class") or before.get("class"),
+                        "name": suggested.get("name") or before.get("name"),
+                        "content": suggested.get("content") or before.get("content"),
+                        "category": suggested.get("category") or before.get("category"),
+                        "attachment": suggested.get("attachment") or before.get("attachment"),
+                    },
+                },
+                "categories": categories_node,
+                "updated": updated,
+                "message": f"已同步 {platform} 最新字段（{len(fields)} 个）并更新字段映射"
+                + (
+                    f"，栏目对应：{'，'.join(f'{k}={v}' for k, v in sorted(categories_node.items()))}"
+                    if categories_node else ""
+                ),
+            }), 200
+
+        except Exception as e:
+            logger.warning(f"动态字段更新失败: {platform}: {e}")
+            return jsonify({"status": "error", "message": str(e)}), 200
+
+    @app.route("/api/hyapress/info", methods=["GET"])
+    def get_hyapress_info():
+        """
+        获取 HyaPress 目录信息
+
+        返回根目录路径、OutPut/Saved 目录与当前周文件夹，
+        以及栏目字母映射（A/B/C/D）。
+        """
+        # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
+        from src.config import config as current_config
+        from src.services import hyapress
+
+        try:
+            base_dir = hyapress.get_base_dir()
+            week = hyapress.week_folder_name(datetime.now())
+            output_dir = base_dir / "OutPut" / week
+            saved_dir = base_dir / "Saved" / week
+
+            return jsonify({
+                "status": "success",
+                "enabled": hyapress.is_enabled(),
+                "base_dir": str(base_dir),
+                "week_folder": week,
+                "output_dir": str(output_dir),
+                "saved_dir": str(saved_dir),
+                "output_files": len(list(output_dir.glob("*.md"))) if output_dir.is_dir() else 0,
+                "saved_files": len(list(saved_dir.iterdir())) if saved_dir.is_dir() else 0,
+                "categories": dict(hyapress.DEFAULT_CATEGORY_LETTERS)
+                | (current_config.hyapress.get("categories", {}) or {}),
+            }), 200
+
+        except Exception as e:
+            logger.error(f"获取 HyaPress 信息失败: {str(e)}", exc_info=True)
+            return jsonify({"error": str(e)}), 500
+
+    @app.route("/api/hyapress/export", methods=["POST"])
+    def export_hyapress_posts():
+        """
+        导出投稿为 .md 到 HyaPress/OutPut/<周>/
+
+        导出格式（每条投稿一个区块，区块之间以分隔符与换行区分）：
+        ***班级*** *姓名* **栏目**
+         正文
+        ---
+        栏目使用 A/B/C/D 区分；投稿按归属周分组，每周一个 .md 文件。
+
+        Request Body (可选):
+        {
+            "post_ids": [1, 2, 3],   // 指定投稿 ID，不传则导出全部
+            "status": "pending"      // 按状态筛选（pending/synced/rejected）
+        }
+        """
+        # 函数内局部导入，避免模块级 config 绑定在测试替换时失效
+        from src.config import config as current_config
+        from src.services import hyapress
+
+        try:
+            if not hyapress.is_enabled():
+                return jsonify({
+                    "status": "skipped",
+                    "message": "HyaPress 功能已禁用（config.json 中 hyapress.enabled = false）"
+                }), 200
+
+            body = request.get_json(silent=True) or {}
+            post_ids = body.get("post_ids")
+            status = body.get("status")
+
+            session = get_session()
+            query = session.query(Post)
+            if post_ids:
+                query = query.filter(Post.id.in_(post_ids))
+            if status:
+                query = query.filter(Post.status == status)
+
+            posts = query.order_by(Post.created_at.asc()).all()
+            if not posts:
+                return jsonify({
+                    "status": "success",
+                    "message": "没有可导出的投稿",
+                    "total": 0,
+                    "files": []
+                }), 200
+
+            result = hyapress.export_posts(posts)
+
+            logger.info(f"HyaPress 导出完成: {result['total']} 条投稿，{len(result['files'])} 个文件")
+            return jsonify({
+                "status": "success",
+                "message": f"已导出 {result['total']} 条投稿到 HyaPress/OutPut",
+                **result
+            }), 200
+
+        except Exception as e:
+            logger.error(f"HyaPress 导出失败: {str(e)}", exc_info=True)
+            return jsonify({"error": str(e)}), 500
 
     @app.route("/api/posts/create", methods=["POST"])
     def create_post_manually():

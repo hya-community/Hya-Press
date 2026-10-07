@@ -42,11 +42,12 @@ class TestTduckClientInit:
 class TestGetFormFields:
     """测试获取表单字段"""
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_get_form_fields_success(self, mock_get, temp_config, reset_config):
         """测试成功获取表单字段"""
         mock_response = Mock()
         mock_response.status_code = 200
+        mock_response.headers = {"Content-Type": "application/json"}
         mock_response.json.return_value = {
             "code": 200,
             "data": {
@@ -65,11 +66,12 @@ class TestGetFormFields:
         assert fields[0]["label"] == "班级"
         mock_get.assert_called_once()
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_get_form_fields_api_error(self, mock_get, temp_config, reset_config):
         """测试 API 返回错误"""
         mock_response = Mock()
         mock_response.status_code = 200
+        mock_response.headers = {"Content-Type": "application/json"}
         mock_response.json.return_value = {
             "code": 500,
             "msg": "服务器错误"
@@ -80,7 +82,7 @@ class TestGetFormFields:
         with pytest.raises(ValueError, match="获取字段失败"):
             client.get_form_fields()
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_get_form_fields_network_error(self, mock_get, temp_config, reset_config):
         """测试网络请求失败"""
         import requests
@@ -94,11 +96,12 @@ class TestGetFormFields:
 class TestGetFormData:
     """测试获取表单数据"""
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_get_form_data_success(self, mock_get, temp_config, reset_config):
         """测试成功获取表单数据"""
         mock_response = Mock()
         mock_response.status_code = 200
+        mock_response.headers = {"Content-Type": "application/json"}
         mock_response.json.return_value = {
             "code": 200,
             "data": {
@@ -117,11 +120,12 @@ class TestGetFormData:
         assert data["total"] == 2
         assert len(data["records"]) == 2
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_get_all_form_data(self, mock_get, temp_config, reset_config):
         """测试获取所有数据"""
         mock_response = Mock()
         mock_response.status_code = 200
+        mock_response.headers = {"Content-Type": "application/json"}
         mock_response.json.return_value = {
             "code": 200,
             "data": {
@@ -191,11 +195,12 @@ class TestValidateWebhookPayload:
 class TestMakeRequest:
     """测试内部请求方法"""
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_request_adds_api_key(self, mock_get):
         """测试请求自动添加 API Key"""
         mock_response = Mock()
         mock_response.status_code = 200
+        mock_response.headers = {"Content-Type": "application/json"}
         mock_response.json.return_value = {"code": 200}
         mock_get.return_value = mock_response
 
@@ -214,11 +219,12 @@ class TestMakeRequest:
             assert "apiKey" in call_args[1]["params"]
             assert call_args[1]["params"]["apiKey"] == "test_api_key"
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_request_with_custom_params(self, mock_get):
         """测试自定义参数"""
         mock_response = Mock()
         mock_response.status_code = 200
+        mock_response.headers = {"Content-Type": "application/json"}
         mock_response.json.return_value = {"code": 200}
         mock_get.return_value = mock_response
 

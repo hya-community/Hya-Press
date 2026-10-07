@@ -200,6 +200,11 @@ class Config:
         """获取附件下载配置（enabled/save_dir/max_size_mb/timeout）"""
         return self._config_data.get("attachment", {})
 
+    @property
+    def hyapress(self) -> Dict[str, Any]:
+        """获取 HyaPress 配置（enabled/base_dir/categories）"""
+        return self._config_data.get("hyapress", {})
+
     @classmethod
     def reset(cls):
         """重置配置实例（用于测试）"""

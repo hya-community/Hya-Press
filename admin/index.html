@@ -248,8 +248,15 @@
                                 </div>
                             </div>
                             <div class="flex items-center gap-2">
+                                <span id="batch-count" class="text-sm text-slate-500 hidden">已选 <span class="font-semibold text-slate-700">0</span> 条</span>
                                 <button onclick="syncSelected()" class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium flex items-center gap-2">
                                     <i class="fas fa-sync-alt"></i> 同步选中
+                                </button>
+                                <button onclick="batchRejectSelected()" class="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors text-sm font-medium flex items-center gap-2">
+                                    <i class="fas fa-times"></i> 批量拒绝
+                                </button>
+                                <button onclick="batchDeleteSelected()" class="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-sm font-medium flex items-center gap-2">
+                                    <i class="fas fa-trash"></i> 批量删除
                                 </button>
                                 <button onclick="loadPosts()" class="p-2 hover:bg-slate-100 rounded-lg transition-colors text-slate-600">
                                     <i class="fas fa-redo-alt"></i>
@@ -531,9 +538,14 @@
                             <p class="text-sm text-slate-500 mb-4">从当前启用平台拉取表单字段，映射到 班级/姓名/投稿内容/投稿栏目/附件。保存后立即生效，无需重启服务。</p>
                             <div id="field-sync-header" class="flex items-center justify-between mb-3">
                                 <span class="text-sm font-medium text-slate-700">当前平台：<span id="field-sync-platform" class="text-primary-600">-</span></span>
-                                <button onclick="loadFieldSync()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm text-slate-700 transition-colors">
-                                    <i class="fas fa-redo-alt mr-1"></i>重新拉取
-                                </button>
+                                <div class="flex items-center gap-2">
+                                    <button onclick="syncFieldsDynamic()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm transition-colors">
+                                        <i class="fas fa-bolt mr-1"></i>一键同步
+                                    </button>
+                                    <button onclick="loadFieldSync()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm text-slate-700 transition-colors">
+                                        <i class="fas fa-redo-alt mr-1"></i>重新拉取
+                                    </button>
+                                </div>
                             </div>
                             <div id="field-sync-status" class="mb-3"></div>
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -589,6 +601,41 @@
                                     <div id="field-sync-result" class="mt-3 hidden"></div>
                                 </div>
                             </div>
+                        </div>
+
+                        <!-- HyaPress 导出 -->
+                        <div class="glass-card rounded-2xl shadow-sm border border-slate-200 p-6 lg:col-span-2">
+                            <h3 class="font-bold text-slate-800 mb-1 flex items-center gap-2">
+                                <i class="fas fa-folder-open text-amber-600"></i> HyaPress 导出
+                            </h3>
+                            <p class="text-sm text-slate-500 mb-4">将投稿导出为 .md 文件到文档目录的 HyaPress 文件夹（OutPut/按周），附件自动按「班级+姓名+栏目+投稿时间」归档到 Saved/按周。栏目使用 A/B/C/D 区分。</p>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                                <div class="border border-slate-200 rounded-xl p-4">
+                                    <div class="text-xs text-slate-500 mb-1">HyaPress 目录</div>
+                                    <div id="hyapress-base-dir" class="text-sm font-mono text-slate-700 break-all">加载中...</div>
+                                </div>
+                                <div class="border border-slate-200 rounded-xl p-4">
+                                    <div class="text-xs text-slate-500 mb-1">当前周（<span id="hyapress-week">-</span>）</div>
+                                    <div class="text-sm text-slate-700">OutPut 导出文件：<span id="hyapress-output-count" class="font-semibold">-</span></div>
+                                    <div class="text-sm text-slate-700">Saved 归档文件：<span id="hyapress-saved-count" class="font-semibold">-</span></div>
+                                </div>
+                                <div class="border border-slate-200 rounded-xl p-4">
+                                    <div class="text-xs text-slate-500 mb-1">栏目字母映射</div>
+                                    <div id="hyapress-categories" class="text-sm text-slate-700">-</div>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button onclick="exportHyapressPosts()" class="px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors text-sm font-medium flex items-center gap-2">
+                                    <i class="fas fa-file-export"></i> 导出全部投稿 (.md)
+                                </button>
+                                <button onclick="exportHyapressPosts('pending')" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors text-sm font-medium">
+                                    仅导出待同步
+                                </button>
+                                <button onclick="loadHyapressInfo()" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm text-slate-700 transition-colors">
+                                    <i class="fas fa-redo-alt"></i>
+                                </button>
+                            </div>
+                            <div id="hyapress-result" class="mt-3 hidden"></div>
                         </div>
 
                         <!-- tduck 配置 -->
@@ -1110,6 +1157,7 @@
         function toggleSelect(id) {
             if (selectedPostIds.has(id)) selectedPostIds.delete(id);
             else selectedPostIds.add(id);
+            updateBatchCount();
         }
 
         function toggleSelectAll() {
@@ -1120,20 +1168,125 @@
                 if (checked) selectedPostIds.add(id);
                 else selectedPostIds.delete(id);
             });
+            updateBatchCount();
         }
 
-        // 附件渲染：图片直接预览，其他类型显示下载链接（经 /uploads/ 静态路由）
+        function updateBatchCount() {
+            const el = document.getElementById('batch-count');
+            if (!el) return;
+            const n = selectedPostIds.size;
+            el.classList.toggle('hidden', n === 0);
+            el.querySelector('span.font-semibold').textContent = n;
+        }
+
+        function clearSelection() {
+            selectedPostIds.clear();
+            const selectAll = document.getElementById('select-all');
+            if (selectAll) selectAll.checked = false;
+            document.querySelectorAll('.post-checkbox').forEach(cb => cb.checked = false);
+            updateBatchCount();
+        }
+
+        async function batchRejectSelected() {
+            if (selectedPostIds.size === 0) { showToast('请先选择投稿', 'warning'); return; }
+            if (!confirm(`确定要拒绝选中的 ${selectedPostIds.size} 条投稿吗？`)) return;
+            try {
+                const res = await apiPost('/api/posts/batch-reject', { post_ids: Array.from(selectedPostIds) });
+                showToast(res.message || '批量拒绝完成');
+                clearSelection();
+                loadPosts(postsPage);
+                if (currentPage === 'dashboard') loadDashboard();
+            } catch (e) {
+                showToast('批量拒绝失败: ' + e.message, 'error');
+            }
+        }
+
+        async function batchDeleteSelected() {
+            if (selectedPostIds.size === 0) { showToast('请先选择投稿', 'warning'); return; }
+            if (!confirm(`确定要删除选中的 ${selectedPostIds.size} 条投稿吗？删除后不可恢复，已同步到 Halo 的文章不受影响。`)) return;
+            try {
+                const res = await apiPost('/api/posts/batch-delete', { post_ids: Array.from(selectedPostIds) });
+                showToast(res.message || '批量删除完成');
+                clearSelection();
+                loadPosts(postsPage);
+                if (currentPage === 'dashboard') loadDashboard();
+            } catch (e) {
+                showToast('批量删除失败: ' + e.message, 'error');
+            }
+        }
+
+        // 附件渲染：显示文件名；图片直接预览，压缩包可预览内容清单，其他类型显示下载链接
+        // （文件统一经 /uploads/ 静态路由访问；压缩包内容经 /api/posts/attachment/archive-list 读取）
+        function attachmentKind(att) {
+            const name = att.saved_name || att.name || att.path || '';
+            if (/\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i.test(name)) return 'image';
+            if (/\.(zip|rar|7z|tar|gz|tgz|bz2|xz)$/i.test(name)) return 'archive';
+            return 'file';
+        }
+
         function renderAttachments(atts) {
             if (!atts || !atts.length) return '';
-            const items = atts.map(a => {
+            const items = atts.map((a, i) => {
+                const name = a.saved_name || a.name || '附件';
                 const path = encodeURIComponent(a.path || '');
                 const src = `${API_BASE}/uploads/${path}`;
-                if (/\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i.test(a.name || a.path || '')) {
-                    return `<img src="${src}" alt="${escapeHtml(a.name || '附件')}" class="max-h-48 rounded-lg border border-slate-200" loading="lazy">`;
+                const kind = attachmentKind(a);
+                if (kind === 'image') {
+                    return `<div class="w-48">
+                        <img src="${src}" alt="${escapeHtml(name)}" class="w-full max-h-48 object-cover rounded-lg border border-slate-200 cursor-pointer hover:opacity-90 transition-opacity" loading="lazy" onclick="window.open('${src}', '_blank')">
+                        <p class="mt-1 text-xs text-slate-500 truncate" title="${escapeHtml(name)}"><i class="fas fa-image mr-1 text-slate-400"></i>${escapeHtml(name)}</p>
+                    </div>`;
                 }
-                return `<a href="${src}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm text-primary-600 transition-colors"><i class="fas fa-paperclip"></i>${escapeHtml(a.name || '附件')}</a>`;
+                if (kind === 'archive') {
+                    return `<div class="w-48">
+                        <div class="h-32 rounded-lg border border-slate-200 bg-slate-50 flex flex-col items-center justify-center gap-1">
+                            <i class="fas fa-file-archive text-3xl text-amber-500"></i>
+                            <span class="text-xs text-slate-500">压缩包</span>
+                            <button onclick="previewArchive('${path}', ${i})" class="text-xs text-primary-600 hover:underline">预览内容</button>
+                        </div>
+                        <p class="mt-1 text-xs text-slate-500 truncate" title="${escapeHtml(name)}"><i class="fas fa-file-archive mr-1 text-slate-400"></i>${escapeHtml(name)}</p>
+                        <a href="${src}" target="_blank" rel="noopener noreferrer" class="text-xs text-slate-400 hover:text-primary-600">下载查看</a>
+                        <div id="archive-list-${i}" class="hidden mt-2 max-h-40 overflow-auto rounded-lg border border-slate-200 bg-white p-2"></div>
+                    </div>`;
+                }
+                return `<div class="w-48">
+                    <div class="h-32 rounded-lg border border-slate-200 bg-slate-50 flex flex-col items-center justify-center gap-1">
+                        <i class="fas fa-file text-3xl text-slate-300"></i>
+                        <span class="text-xs text-slate-400">文件</span>
+                        <a href="${src}" target="_blank" rel="noopener noreferrer" class="text-xs text-primary-600 hover:underline">下载</a>
+                    </div>
+                    <p class="mt-1 text-xs text-slate-500 truncate" title="${escapeHtml(name)}"><i class="fas fa-paperclip mr-1 text-slate-400"></i>${escapeHtml(name)}</p>
+                </div>`;
             }).join('');
-            return `<div class="flex flex-wrap items-center gap-3 pt-3"><span class="text-xs font-semibold text-slate-500">附件</span>${items}</div>`;
+            return `<div class="pt-3"><span class="text-xs font-semibold text-slate-500">附件（${atts.length}）</span><div class="flex flex-wrap gap-3 mt-2">${items}</div></div>`;
+        }
+
+        // 压缩包内容预览：拉取文件清单并展示（仅支持 zip / tar 系）
+        async function previewArchive(path, index) {
+            const box = document.getElementById(`archive-list-${index}`);
+            if (!box) return;
+            if (!box.classList.contains('hidden')) { box.classList.add('hidden'); return; }
+            box.classList.remove('hidden');
+            box.innerHTML = '<div class="text-xs text-slate-400">读取中...</div>';
+            try {
+                const res = await apiGet(`/api/posts/attachment/archive-list?path=${path}`);
+                const entries = res.entries || [];
+                if (!entries.length) {
+                    box.innerHTML = '<div class="text-xs text-slate-400">压缩包内没有文件</div>';
+                    return;
+                }
+                box.innerHTML = `<div class="text-xs text-slate-400 mb-1">共 ${res.total} 个文件${res.truncated ? '（仅显示前 200 个）' : ''}</div>`
+                    + entries.map(e => `<div class="flex justify-between gap-2 text-xs text-slate-600"><span class="truncate" title="${escapeHtml(e.name)}">${escapeHtml(e.name)}</span><span class="text-slate-400 flex-shrink-0">${formatBytes(e.size)}</span></div>`).join('');
+            } catch (e) {
+                box.innerHTML = `<div class="text-xs text-red-500">预览失败：${escapeHtml(e.message)}</div>`;
+            }
+        }
+
+        function formatBytes(size) {
+            if (size == null) return '';
+            if (size < 1024) return `${size} B`;
+            if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+            return `${(size / 1024 / 1024).toFixed(1)} MB`;
         }
 
         // Post Detail
@@ -1210,7 +1363,7 @@
             if (!confirm(tips)) return;
             try {
                 const res = await apiPost(`/api/posts/${id}/delete`);
-                const files = (res && res.deleted_files && res.deleted_files.length) ? `（清理附件 ${res.deleted_files.length} 个）` : '';
+                const files = (res && res.deleted_files) ? `（清理附件 ${res.deleted_files} 个）` : '';
                 showToast(`投稿已删除${files}`);
                 loadPosts(postsPage);
                 if (currentPage === 'dashboard') loadDashboard();
@@ -1242,8 +1395,7 @@
             try {
                 const res = await apiPost('/api/posts/sync-to-halo', { post_ids: Array.from(selectedPostIds), mode: 'new' });
                 showToast(`同步完成: ${res.synced_count || 0} 条成功, ${res.error_count || 0} 条失败`);
-                selectedPostIds.clear();
-                document.getElementById('select-all').checked = false;
+                clearSelection();
                 loadPosts(postsPage);
                 if (currentPage === 'dashboard') loadDashboard();
             } catch (e) {
@@ -1436,6 +1588,7 @@
             initConfigPlatformCard();
             initConfigSections();
             loadFieldSync();
+            loadHyapressInfo();
         }
 
         // 配置页：data-config 键 → /api/config/info 取值（敏感键不取值，仅用 has_* 状态徽标展示）
@@ -1561,6 +1714,12 @@
                 fieldSyncData = data;
                 renderFieldList(data.fields);
                 renderMappingSelects(data.mapping, data.fields);
+                const cats = data.categories || {};
+                if (cats.field) {
+                    const letters = Object.entries(cats.letters || {})
+                        .map(([letter, name]) => `${escapeHtml(letter)}=${escapeHtml(name)}`).join('，');
+                    statusEl.innerHTML = `<div class="p-3 bg-slate-50 text-slate-600 rounded-lg text-sm">栏目对应（A/B/C/D）：${escapeHtml(letters || '未获取到栏目选项')}</div>`;
+                }
             } catch (e) {
                 statusEl.innerHTML = `<div class="p-3 bg-red-50 text-red-700 rounded-lg text-sm">加载失败：${escapeHtml(e.message)}</div>`;
             }
@@ -1615,6 +1774,72 @@
                 loadBackendConfig();
             } catch (e) {
                 showToast('保存失败: ' + e.message, 'error');
+            }
+        }
+
+        // 配置页：动态字段更新（一键拉取最新字段并自动保存映射）
+        async function syncFieldsDynamic() {
+            const div = document.getElementById('field-sync-result');
+            div.classList.remove('hidden');
+            div.innerHTML = '<div class="p-4 bg-slate-50 text-slate-600 rounded-lg text-sm">正在拉取最新字段并更新映射...</div>';
+            try {
+                const platform = getCurrentPlatform();
+                const res = await apiPost('/api/config/fields/sync', { platform });
+                if (res.status !== 'success') {
+                    div.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm">同步失败：${escapeHtml(res.message || '未知错误')}</div>`;
+                    return;
+                }
+                const cats = Object.entries(res.categories || {})
+                    .map(([letter, name]) => `${escapeHtml(letter)}=${escapeHtml(name)}`).join('，');
+                div.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">${escapeHtml(res.message)}${res.updated.length ? '<br>已更新：' + escapeHtml(res.updated.join(', ')) : '<br>映射无变化'}${cats ? `<br>栏目对应：${cats}` : ''}</div>`;
+                showToast('字段映射已同步生效');
+                await loadFieldSync();
+                loadBackendConfig();
+            } catch (e) {
+                div.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm">同步失败：${escapeHtml(e.message)}</div>`;
+            }
+        }
+
+        // 配置页：HyaPress 导出
+        async function loadHyapressInfo() {
+            const els = ['hyapress-base-dir', 'hyapress-week', 'hyapress-output-count', 'hyapress-saved-count', 'hyapress-categories'];
+            try {
+                const data = await apiGet('/api/hyapress/info');
+                document.getElementById('hyapress-base-dir').textContent = data.base_dir || '-';
+                document.getElementById('hyapress-week').textContent = data.week_folder || '-';
+                document.getElementById('hyapress-output-count').textContent = data.output_files ?? '-';
+                document.getElementById('hyapress-saved-count').textContent = data.saved_files ?? '-';
+                const cats = Object.entries(data.categories || {})
+                    .map(([letter, name]) => `${escapeHtml(letter)}=${escapeHtml(name)}`)
+                    .join('，');
+                document.getElementById('hyapress-categories').textContent = cats || '未配置';
+            } catch (e) {
+                els.forEach(id => { const el = document.getElementById(id); if (el) el.textContent = '-'; });
+                showToast('获取 HyaPress 信息失败: ' + e.message, 'error');
+            }
+        }
+
+        async function exportHyapressPosts(status) {
+            const div = document.getElementById('hyapress-result');
+            div.classList.remove('hidden');
+            div.innerHTML = '<div class="p-4 bg-slate-50 text-slate-600 rounded-lg text-sm">正在导出...</div>';
+            try {
+                const body = status ? { status } : {};
+                const res = await apiPost('/api/hyapress/export', body);
+                if (res.status !== 'success') {
+                    div.innerHTML = `<div class="p-4 bg-amber-50 text-amber-700 rounded-lg text-sm">${escapeHtml(res.message || '导出失败')}</div>`;
+                    return;
+                }
+                const files = (res.files || []).map(f =>
+                    `<li class="font-mono text-xs break-all">${escapeHtml(f.path)}（${f.count} 条）</li>`).join('');
+                div.innerHTML = `<div class="p-4 bg-emerald-50 text-emerald-800 rounded-lg text-sm">
+                    已导出 ${res.total} 条投稿，共 ${res.files.length} 个文件：
+                    <ul class="list-disc list-inside mt-2">${files}</ul>
+                </div>`;
+                showToast('导出完成');
+                loadHyapressInfo();
+            } catch (e) {
+                div.innerHTML = `<div class="p-4 bg-red-50 text-red-700 rounded-lg text-sm">导出失败：${escapeHtml(e.message)}</div>`;
             }
         }
 

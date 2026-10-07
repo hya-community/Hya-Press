@@ -156,6 +156,87 @@ class TestIsPrivateHost:
         assert _is_private_host("ftp://example.com/x.jpg") is True
 
 
+class TestPrivateIpPassthrough:
+    """测试内网网段白名单（代理 fake-ip DNS 场景）"""
+
+    @pytest.fixture(autouse=True)
+    def _temp_cfg(self, temp_config, reset_config):
+        yield
+
+    def test_fakeip_literal_allowed(self):
+        """198.18.0.0/15（fake-ip 默认网段）的字面 IP 默认放行"""
+        assert _is_private_host("http://198.18.0.156/x.jpg") is False
+
+    def test_fakeip_resolved_domain_allowed(self):
+        """公网域名被 fake-ip DNS 解析到 198.18.x.x 时放行（不误杀附件下载）"""
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("198.18.0.156", 443))]):
+            assert _is_private_host("https://storage.tally.so/x.jpg") is False
+
+    def test_real_private_ranges_still_rejected(self):
+        """白名单外的内网地址依然拒绝"""
+        assert _is_private_host("http://192.168.1.1/x.jpg") is True
+        assert _is_private_host("http://10.0.0.1/x.jpg") is True
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.1", 80))]):
+            assert _is_private_host("https://evil.example.com/x.jpg") is True
+
+    def test_custom_passthrough_config(self):
+        """可通过 attachment.private_ip_passthrough 自定义白名单网段"""
+        from src.config import Config
+        cfg = Config()
+        original = cfg._config_data["attachment"].get("private_ip_passthrough")
+        cfg._config_data["attachment"]["private_ip_passthrough"] = ["100.64.0.0/10"]
+        try:
+            # 默认网段不再放行，自定义网段放行
+            assert _is_private_host("http://198.18.0.156/x.jpg") is True
+            assert _is_private_host("http://100.64.0.1/x.jpg") is False
+        finally:
+            cfg._config_data["attachment"]["private_ip_passthrough"] = original
+
+    def test_invalid_passthrough_entry_ignored(self):
+        """无效的 CIDR 条目忽略并继续使用其余配置"""
+        from src.config import Config
+        cfg = Config()
+        original = cfg._config_data["attachment"].get("private_ip_passthrough")
+        cfg._config_data["attachment"]["private_ip_passthrough"] = ["not-a-cidr", "198.18.0.0/15"]
+        try:
+            assert _is_private_host("http://198.18.0.156/x.jpg") is False
+        finally:
+            cfg._config_data["attachment"]["private_ip_passthrough"] = original
+
+
+class TestGetSaveDir:
+    """测试保存目录解析（预览 404 回归：必须返回绝对路径）"""
+
+    def test_absolute_save_dir_unchanged(self, temp_config, reset_config):
+        from src.services.attachment_downloader import get_save_dir
+
+        p = get_save_dir()
+        assert p.is_absolute()
+
+    def test_relative_save_dir_resolved_absolute(self, temp_config, reset_config):
+        """相对 save_dir + 相对 config 路径时，应基于进程工作目录解析为绝对路径
+
+        回归：/uploads/ 预览经 Flask send_from_directory 解析，相对目录会以
+        应用根目录（src/）为基准，导致文件明明存在却 404。
+        """
+        from src.config import Config
+        from src.services.attachment_downloader import get_save_dir
+
+        cfg = Config()
+        original_dir = cfg._config_data["attachment"].get("save_dir")
+        original_path = cfg._config_path
+        cfg._config_data["attachment"]["save_dir"] = "data/uploads"
+        cfg._config_path = Path("config.json")  # 模拟以相对路径找到的配置
+        try:
+            p = get_save_dir()
+            assert p.is_absolute()
+            assert p.name == "uploads"
+            assert p.parent.name == "data"
+        finally:
+            cfg._config_data["attachment"]["save_dir"] = original_dir
+            cfg._config_path = original_path
+
+
 class TestProcessAttachments:
     """测试附件处理流程（mock requests，不联网）"""
 

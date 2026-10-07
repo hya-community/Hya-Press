@@ -15,6 +15,117 @@
 
 from typing import Dict, Any, List, Optional
 
+# 常见表单平台在字段定义中存放选项列表的键名
+_OPTION_LIST_KEYS = (
+    "options", "optionList", "option_list", "choices",
+    "selectItems", "select_items", "items", "q_options",
+)
+
+# 选项条目（dict 形态）中存放选项文本的键名（按优先级）
+_OPTION_LABEL_KEYS = ("label", "title", "name", "text", "value")
+
+# 栏目字母标识（栏目使用 ABCD 区分，超过 4 个选项时顺延）
+_CATEGORY_LETTERS = "ABCDEFGH"
+
+
+def extract_field_options(field: Dict[str, Any]) -> List[str]:
+    """
+    从字段定义中提取选项文本列表（单选/多选/下拉题）
+
+    兼容各平台的常见形态：
+    - 选项列表在 options/optionList/choices/items 等键下
+    - 条目为字符串，或为包含 label/title/name/text/value 键的 dict
+
+    Args:
+        field: 字段定义（{value, label, type, options?...}）
+
+    Returns:
+        选项文本列表（去重保序），无选项时返回空列表
+    """
+    if not isinstance(field, dict):
+        return []
+
+    for key in _OPTION_LIST_KEYS:
+        raw = field.get(key)
+        if isinstance(raw, dict):
+            # 兼容 {"options": [...]} 嵌套包裹的形态
+            for inner in _OPTION_LIST_KEYS:
+                if isinstance(raw.get(inner), list):
+                    raw = raw[inner]
+                    break
+        if not isinstance(raw, list) or not raw:
+            continue
+
+        labels: List[str] = []
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                labels.append(item.strip())
+            elif isinstance(item, dict):
+                for label_key in _OPTION_LABEL_KEYS:
+                    value = item.get(label_key)
+                    if isinstance(value, str) and value.strip():
+                        labels.append(value.strip())
+                        break
+
+        if labels:
+            return list(dict.fromkeys(labels))  # 去重保序
+
+    return []
+
+
+def build_category_letters(
+    fields: List[Dict[str, Any]], category_value: Optional[str]
+) -> Dict[str, str]:
+    """
+    为栏目字段生成「字母 → 栏目名」映射（栏目使用 ABCD 区分）
+
+    按栏目题选项的顺序依次分配字母：第 1 个选项 → A，第 2 个 → B，
+    第 3 个 → C，第 4 个 → D（更多选项时按字母表顺延）。
+
+    Args:
+        fields: 标准字段列表（[{value, label, type, options?}]）
+        category_value: 栏目字段的 ID（config 中 field_ids.category 或映射建议）
+
+    Returns:
+        {"A": "表白墙", "B": "失物招领", ...}；找不到字段或无选项时返回空字典
+    """
+    if not category_value:
+        return {}
+
+    for field in fields:
+        if not isinstance(field, dict) or field.get("value") != category_value:
+            continue
+        options = extract_field_options(field)
+        return {
+            letter: name
+            for letter, name in zip(_CATEGORY_LETTERS, options)
+        }
+
+    return {}
+
+
+def build_category_letters_from_values(values: List[Any]) -> Dict[str, str]:
+    """
+    按栏目值的首次出现顺序生成「字母 → 栏目名」映射（回退方案）
+
+    当表单接口不提供栏目题的选项列表（如 Tally 的 /questions 端点），
+    且完整表单定义也拿不到选项时，用已入库投稿的栏目值推断：
+    第 1 个出现的栏目值 → A，第 2 个 → B，依次类推。
+
+    Args:
+        values: 栏目值列表（按提交时间先后排序效果最佳）
+
+    Returns:
+        {"A": "雅园·杂谈", ...}；无有效值时返回空字典
+    """
+    seen = list(dict.fromkeys(
+        str(v).strip() for v in values if v and str(v).strip()
+    ))
+    return {
+        letter: name
+        for letter, name in zip(_CATEGORY_LETTERS, seen)
+    }
+
 
 def build_wjx_field_list(info: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
@@ -48,11 +159,16 @@ def build_wjx_field_list(info: Dict[str, Any]) -> List[Dict[str, Any]]:
         if question.get("q_type") in (1, 2):
             continue
         position += 1
-        fields.append({
+        entry = {
             "value": f"q{position}",
             "label": question.get("q_title") or f"题目{position}",
             "type": str(question.get("q_type", "")),
-        })
+        }
+        # 单选/多选/下拉题的选项列表（供栏目字段生成 ABCD 对应）
+        options = extract_field_options(question)
+        if options:
+            entry["options"] = options
+        fields.append(entry)
 
     return fields
 

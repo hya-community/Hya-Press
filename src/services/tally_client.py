@@ -39,6 +39,7 @@ import logging
 import requests
 from typing import Dict, Any, List, Optional
 from src.config import config
+from src.services.field_sync import extract_field_options
 
 
 class TallyClient:
@@ -152,11 +153,15 @@ class TallyClient:
             return v if v is not None else str(value)
         if isinstance(value, list):
             parts = []
-            for v in value:
-                if isinstance(v, dict):
-                    v = v.get("value")
+            for item in value:
+                if isinstance(item, dict):
+                    v = item.get("value")
                     if v is None:
-                        v = v.get("url")
+                        v = item.get("url")
+                    if v is None:
+                        v = str(item)
+                else:
+                    v = item
                 if v is not None:
                     parts.append(str(v))
             return ", ".join(parts)
@@ -192,6 +197,15 @@ class TallyClient:
 
         data = self._make_request(f"/forms/{form_id}/questions")
 
+        # /questions 端点不返回选择题选项，尝试从完整表单定义中补充
+        # （GET /forms/{formId} 的 fields 中 MULTIPLE_CHOICE 等题型带 options），
+        # 供栏目题生成 ABCD 对应；获取失败不影响字段列表本身
+        try:
+            options_by_uuid = self.get_form_field_options(form_id)
+        except Exception as e:
+            self.logger.info(f"获取表单选项列表失败（不影响字段定义）: {e}")
+            options_by_uuid = {}
+
         fields = []
         for q in data.get("questions") or []:
             if not isinstance(q, dict):
@@ -199,11 +213,60 @@ class TallyClient:
             key = q.get("id")
             if not key:
                 continue
-            fields.append({
+            entry = {
                 "value": key,
                 "label": q.get("title") or key,
                 "type": q.get("type") or "input",
-            })
+            }
+            # 选择题的选项列表（供栏目字段生成 ABCD 对应）
+            options = extract_field_options(q)
+            if not options and options_by_uuid:
+                for f in q.get("fields") or []:
+                    if isinstance(f, dict) and options_by_uuid.get(f.get("uuid")):
+                        options = options_by_uuid[f["uuid"]]
+                        break
+            if options:
+                entry["options"] = options
+            fields.append(entry)
+
+        self.logger.info(f"成功获取 {len(fields)} 个字段定义")
+        return fields
+
+    def get_form_field_options(self, form_id: Optional[str] = None) -> Dict[str, List[str]]:
+        """
+        获取表单各字段的选项映射（字段 uuid → 选项文本列表）
+
+        完整表单定义（GET /forms/{formId}）中的 fields 数组里，
+        MULTIPLE_CHOICE / DROPDOWN 等题型带有 options（形如 [{"id": ..., "text": "..."}]）；
+        字段 uuid 与 /questions 返回的题目 fields[].uuid（blockGroupUuid）对应。
+
+        Args:
+            form_id: 表单 ID，不传则使用 config 中的 tally.form_id
+
+        Returns:
+            {字段 uuid: [选项1, 选项2, ...]}，无选项的题型不出现在结果中
+
+        Raises:
+            ValueError: 接口调用失败或缺少 form_id 配置
+        """
+        form_id = form_id or self.form_id
+        if not form_id:
+            raise ValueError("未配置表单 ID，请在 config.json 的 tally.form_id 中填写")
+
+        data = self._make_request(f"/forms/{form_id}")
+        form = data.get("form") or data
+
+        result: Dict[str, List[str]] = {}
+        for f in form.get("fields") or []:
+            if not isinstance(f, dict):
+                continue
+            uuid = f.get("uuid")
+            options = extract_field_options(f)
+            if uuid and options:
+                result[uuid] = options
+
+        self.logger.info(f"成功获取 {len(result)} 个字段的选项列表")
+        return result
 
         self.logger.info(f"成功获取 {len(fields)} 个字段定义")
         return fields

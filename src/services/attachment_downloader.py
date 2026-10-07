@@ -15,7 +15,10 @@
         "enabled": false,       // 是否启用附件下载
         "save_dir": "data/uploads",  // 保存目录（相对路径基于项目根）
         "max_size_mb": 20,      // 单个附件大小上限（MB）
-        "timeout": 15           // 下载超时（秒）
+        "timeout": 15,          // 下载超时（秒）
+        "private_ip_passthrough": ["198.18.0.0/15"]  // SSRF 防护的网段白名单
+                                // （代理 fake-ip DNS 会把公网域名解析到该网段，
+                                //   默认放行；真实内网不会使用该网段）
     }
 }
 """
@@ -111,11 +114,40 @@ def sanitize_filename(name: str) -> str:
     return name[:80]
 
 
+def _private_passthrough_networks() -> List[Any]:
+    """
+    获取「视为可下载」的内网网段白名单（每次动态读取配置，支持热更新）
+
+    背景：代理工具（Clash 等）的 fake-ip DNS 模式会把公网域名解析到
+    198.18.0.0/15 基准测试保留网段，新版 Python 的 ipaddress 会把该网段
+    判定为 is_private，导致 SSRF 防护误杀正常的公网附件下载。
+    该网段不会出现在真实内网中，默认放行；可通过 config.json 的
+    attachment.private_ip_passthrough（CIDR 列表）自定义。
+
+    Returns:
+        ipaddress.IPv4Network / IPv6Network 列表（解析失败的条目忽略并告警）
+    """
+    from src.config import Config
+
+    raw = Config().attachment.get(
+        "private_ip_passthrough", ["198.18.0.0/15"]
+    ) or []
+    networks = []
+    for item in raw:
+        try:
+            networks.append(ipaddress.ip_network(item, strict=False))
+        except (ValueError, TypeError):
+            logger.warning(f"private_ip_passthrough 配置项无效，已忽略: {item}")
+    return networks
+
+
 def _is_private_host(url: str) -> bool:
     """
     判断 URL 主机是否为内网/环回地址（SSRF 防护）
 
     字面 IP 直接检查；域名则 DNS 解析后逐 IP 检查（解析失败一律拒绝）。
+    命中 private_ip_passthrough 白名单网段的 IP 视为可下载
+    （如代理 fake-ip 网段 198.18.0.0/15）。
 
     Args:
         url: 附件 URL
@@ -129,7 +161,11 @@ def _is_private_host(url: str) -> bool:
         if not host or parsed.scheme not in ("http", "https"):
             return True
 
+        passthrough = _private_passthrough_networks()
+
         def _is_bad(ip: ipaddress._BaseAddress) -> bool:
+            if any(ip in net for net in passthrough):
+                return False
             return (
                 ip.is_private or ip.is_loopback or ip.is_link_local
                 or ip.is_unspecified or ip.is_reserved
@@ -182,7 +218,9 @@ def get_save_dir() -> Path:
         base = Path(Config().get_config_path()).parent if Config().get_config_path() else Path.cwd()
         path = base / path
     path.mkdir(parents=True, exist_ok=True)
-    return path
+    # 必须返回绝对路径：/uploads/ 预览经 Flask send_from_directory 解析，
+    # 相对路径会以应用根目录（src/）而非项目根目录为基准，导致预览 404
+    return path.resolve()
 
 
 def _download_one(
@@ -302,4 +340,19 @@ def prepare_post(parsed_data: Dict[str, Any]):
 
     post = Post.from_parsed(parsed_data)
     post.attachments = process_attachments(parsed_data.get("attachments"))
+
+    # HyaPress 归档：附件按「班级+姓名+栏目+投稿时间」重命名后
+    # 整理到 HyaPress/Saved/<周>/（未启用或无附件时自动跳过）
+    if post.attachments:
+        from src.services import hyapress
+        from src.services.hyapress import post_datetime
+
+        hyapress.archive_attachments(
+            post.attachments,
+            class_name=post.class_name,
+            user_name=post.user_name,
+            category=post.category,
+            belong_time=post_datetime(post),
+        )
+
     return post

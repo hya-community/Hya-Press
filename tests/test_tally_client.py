@@ -112,9 +112,12 @@ class TestGetFormFields:
         assert len(fields) == 3
         assert fields[0] == {"value": "EKOE2N", "label": "班级", "type": "INPUT_TEXT"}
         assert fields[2]["value"] == "Zq3KwL"
-        # 验证请求路径（新版题目接口）
-        mock_get.assert_called_once()
-        assert "/forms/mXy3Z1/questions" in mock_get.call_args[1]["url"]
+        # 验证请求路径：题目接口 + 完整表单定义（补充选项用）
+        assert mock_get.call_count == 2
+        urls = [c.args[0] if c.args else c.kwargs.get("url", "")
+                for c in mock_get.call_args_list]
+        assert any("/forms/mXy3Z1/questions" in u for u in urls)
+        assert any("/forms/mXy3Z1" in u and "/questions" not in u for u in urls)
 
     @patch("requests.get")
     def test_get_form_fields_skips_invalid(self, mock_get, temp_config, reset_config):
@@ -308,6 +311,39 @@ class TestGetResponses:
         assert result[0]["fields"][0]["value"] == "https://example.com/a.jpg"
 
     @patch("requests.get")
+    def test_get_responses_multi_file_upload_keeps_urls(self, mock_get, temp_config, reset_config):
+        """测试多文件上传答案（无 value 键的字典列表）保留 URL 且不崩溃
+
+        回归：列表分支曾把条目字典覆盖为 None 后再调 .get，
+        导致同步文件上传答案时报 'NoneType' object has no attribute 'get'。
+        """
+        mock_get.return_value = mock_response({
+            "page": 1, "limit": 100, "hasMore": False,
+            "totalNumberOfSubmissionsPerFilter": {"all": 1},
+            "questions": [{"id": "q1", "type": "FILE_UPLOAD", "title": "附件"}],
+            "submissions": [
+                {
+                    "id": "resp_1",
+                    "submittedAt": "2023-01-01T12:00:00.000Z",
+                    "responses": [
+                        {"questionId": "q1", "answer": [
+                            {"name": "a.jpg", "url": "https://example.com/a.jpg"},
+                            {"name": "b.jpg", "url": "https://example.com/b.jpg"},
+                        ]},
+                    ],
+                }
+            ],
+        })
+
+        with patch.object(Config, 'tally', new_callable=PropertyMock,
+                          return_value=mock_tally_config()):
+            client = TallyClient()
+            result = client.get_responses()
+
+        assert result[0]["fields"][0]["value"] == \
+            "https://example.com/a.jpg, https://example.com/b.jpg"
+
+    @patch("requests.get")
     def test_request_401_raises_friendly_error(self, mock_get, temp_config, reset_config):
         """测试 401 时抛出可读的中文错误信息（新版 API 旧路径返回 401）"""
         import requests as _requests
@@ -324,6 +360,70 @@ class TestGetResponses:
             client = TallyClient()
             with pytest.raises(ValueError, match="认证失败"):
                 client.get_responses()
+
+
+class TestGetFormFieldOptions:
+    """测试从完整表单定义提取字段选项（/questions 不返回选项）"""
+
+    @patch("requests.get")
+    def test_get_form_fields_merges_options_from_form_definition(
+        self, mock_get, temp_config, reset_config
+    ):
+        """测试字段定义附带选项：按题目 fields[].uuid 关联完整表单的 options"""
+        questions_resp = mock_response({
+            "questions": [
+                {"id": "EKOE2N", "type": "INPUT_TEXT", "title": "班级",
+                 "fields": [{"uuid": "uuid-class"}]},
+                {"id": "rda88R", "type": "MULTIPLE_CHOICE", "title": "投稿栏目",
+                 "fields": [{"uuid": "uuid-category"}]},
+            ],
+        })
+        form_resp = mock_response({
+            "form": {
+                "fields": [
+                    {"uuid": "uuid-class", "type": "INPUT_TEXT", "label": "班级"},
+                    {"uuid": "uuid-category", "type": "MULTIPLE_CHOICE",
+                     "options": [
+                         {"id": "o1", "text": "雅园·杂谈"},
+                         {"id": "o2", "text": "雅园·修业"},
+                         {"id": "o3", "text": "雅文·拾光"},
+                         {"id": "o4", "text": "雅文·致知"},
+                     ]},
+                ],
+            },
+        })
+        mock_get.side_effect = [questions_resp, form_resp]
+
+        with patch.object(Config, 'tally', new_callable=PropertyMock,
+                          return_value=mock_tally_config()):
+            client = TallyClient()
+            fields = client.get_form_fields()
+
+        by_id = {f["value"]: f for f in fields}
+        assert "options" not in by_id["EKOE2N"]
+        assert by_id["rda88R"]["options"] == [
+            "雅园·杂谈", "雅园·修业", "雅文·拾光", "雅文·致知"
+        ]
+
+    @patch("requests.get")
+    def test_get_form_field_options_returns_map(self, mock_get, temp_config, reset_config):
+        """测试 get_form_field_options 返回 uuid → 选项列表映射"""
+        mock_get.return_value = mock_response({
+            "form": {
+                "fields": [
+                    {"uuid": "uuid-a", "type": "MULTIPLE_CHOICE",
+                     "options": [{"id": "1", "text": "选项一"}, {"id": "2", "text": "选项二"}]},
+                    {"uuid": "uuid-b", "type": "INPUT_TEXT"},
+                ],
+            },
+        })
+
+        with patch.object(Config, 'tally', new_callable=PropertyMock,
+                          return_value=mock_tally_config()):
+            client = TallyClient()
+            result = client.get_form_field_options()
+
+        assert result == {"uuid-a": ["选项一", "选项二"]}
 
 
 class TestValidateWebhookPayload:

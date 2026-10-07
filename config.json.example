@@ -93,6 +93,18 @@
         "enabled": false,
         "save_dir": "data/uploads",
         "max_size_mb": 20,
-        "timeout": 15
+        "timeout": 15,
+        "private_ip_passthrough": ["198.18.0.0/15"]
+    },
+
+    "hyapress": {
+        "enabled": true,
+        "base_dir": "",
+        "categories": {
+            "A": "表白墙",
+            "B": "失物招领",
+            "C": "社团活动",
+            "D": "其他"
+        }
     }
 }

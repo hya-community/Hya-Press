@@ -9,21 +9,34 @@ Halo API 客户端测试
 """
 
 import pytest
-from unittest.mock import patch, Mock, MagicMock
+from unittest.mock import patch, Mock, MagicMock, PropertyMock
 from src.services.halo_client import HaloClient
+from src.config import Config
 
 
 class TestHaloClientInit:
     """测试客户端初始化"""
 
+    # 测试用 Halo 配置（与 conftest 的 temp_config 一致，不依赖本地 config.json）
+    HALO_TEST_CONFIG = {
+        "enabled": True,
+        "api_url": "https://test-halo.com",
+        "api_token": "test_token",
+        "site_name": "test-site",
+        "timeout": 30,
+        "default_category": "",
+        "default_tags": [],
+    }
+
     def test_client_initializes_with_config(self, temp_config, reset_config):
         """测试客户端从配置初始化"""
-        client = HaloClient()
-        # 注意：config.json 中 api_url 是 "https://test-halo-site.com"
-        assert client.api_url == "https://test-halo-site.com"
-        assert client.api_token == "test_token"
-        assert client.site_name == "test-site"
-        assert client.timeout == 30
+        with patch.object(Config, 'halo', new_callable=PropertyMock,
+                          return_value=self.HALO_TEST_CONFIG):
+            client = HaloClient()
+            assert client.api_url == "https://test-halo.com"
+            assert client.api_token == "test_token"
+            assert client.site_name == "test-site"
+            assert client.timeout == 30
 
     def test_client_default_values(self, temp_config, reset_config):
         """测试默认值"""
@@ -257,8 +270,11 @@ class TestGetHeaders:
 
     def test_headers_contain_auth(self, temp_config, reset_config):
         """测试请求头包含认证信息"""
-        client = HaloClient()
-        headers = client._get_headers()
+        halo_config = dict(TestHaloClientInit.HALO_TEST_CONFIG)
+        with patch.object(Config, 'halo', new_callable=PropertyMock,
+                          return_value=halo_config):
+            client = HaloClient()
+            headers = client._get_headers()
 
         assert "Authorization" in headers
         assert headers["Authorization"] == "Bearer test_token"
